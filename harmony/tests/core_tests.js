@@ -1,9 +1,13 @@
 // 鸿蒙核心模块（MediaCore / DlnaCore / MediaStore）行为测试。
 // 由 run_tests.sh 先把 entry/src/main/ets/core/*.ets 复制为 TypeScript 并用 tsc 编译到 build/out。
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { MediaCore } = require('./build/out/MediaCore');
 const { DlnaCore } = require('./build/out/DlnaCore');
 const { MediaStore, DashEntry } = require('./build/out/MediaStore');
+const { AdBlocker } = require('./build/out/AdBlocker');
 let passed = 0;
 function eq(name, actual, expected) {
   try { assert.deepStrictEqual(actual, expected); passed++; }
@@ -99,6 +103,67 @@ let threw = false; try { DlnaCore.parseDlnaDescription(fallback.replace('MediaRe
 ok('non-renderer throws', threw);
 const pos = DlnaCore.parsePositionInfo('<s:Envelope><s:Body><u:GetPositionInfoResponse><TrackDuration>00:45:30</TrackDuration><RelTime>00:01:23.500</RelTime></u:GetPositionInfoResponse></s:Body></s:Envelope>');
 ok('position', Math.abs(pos[0] - 83.5) < 0.001 && Math.abs(pos[1] - 2730) < 0.001);
+
+// ---- AdBlocker ----
+const filterText = '! comment\n[Adblock Plus 2.0]\n||ads.example.com^\n||tracker.test^\n@@||tracker.test/allow^\n/banner/*\n||cdn.test^$third-party\n||first.test^$~third-party\n##.ad-box\nwww.example.com##.sponsor\nwww.example.com#@#.keep\nwww.example.com##+js(alert)\n';
+const blocker = AdBlocker.parse(filterText);
+eq('adblock domain block', blocker.shouldBlock('https://ads.example.com/a.js', 'https://www.example.com/'), true);
+eq('adblock subdomain block', blocker.shouldBlock('https://img.ads.example.com/a.js', 'https://www.example.com/'), true);
+eq('adblock unrelated allowed', blocker.shouldBlock('https://www.example.com/app.js', 'https://www.example.com/'), false);
+eq('adblock suffix trap', blocker.shouldBlock('https://notads.example.com.evil.test/a.js', 'https://www.example.com/'), false);
+eq('adblock exception domain path', blocker.shouldBlock('https://tracker.test/allow/x.js', 'https://www.example.com/'), false);
+eq('adblock exception path only', blocker.shouldBlock('https://tracker.test/other.js', 'https://www.example.com/'), true);
+eq('adblock wildcard pattern', blocker.shouldBlock('https://img.example.com/banner/1.png', 'https://www.example.com/'), true);
+eq('adblock third-party only same site', blocker.shouldBlock('https://cdn.test/a.js', 'https://www.cdn.test/'), false);
+eq('adblock third-party only cross site', blocker.shouldBlock('https://cdn.test/a.js', 'https://www.example.com/'), true);
+eq('adblock first-party only cross site', blocker.shouldBlock('https://first.test/a.js', 'https://www.example.com/'), false);
+eq('adblock first-party only same site', blocker.shouldBlock('https://first.test/a.js', 'https://m.first.test/'), true);
+eq('adblock non-http ignored', blocker.shouldBlock('data:image/png;base64,xx', 'https://www.example.com/'), false);
+eq('adblock rule count', blocker.ruleCount(), 8);
+const sels = blocker.cosmeticSelectors('https://www.example.com/watch');
+ok('adblock global cosmetic', sels.includes('.ad-box'));
+ok('adblock host cosmetic', sels.includes('.sponsor'));
+ok('adblock cosmetic exception and scriptlet skipped', !sels.includes('.keep') && !blocker.cosmeticSelectors('https://other.test/').includes('.sponsor'));
+const script = blocker.cosmeticScript('https://www.example.com/watch');
+ok('adblock script content', script.includes('__mediatraceAdBlock') && script.includes('.ad-box{display:none!important}')
+  && script.includes('MutationObserver') && script.includes("display','none','important'"));
+eq('adblock script empty without cosmetic rules', AdBlocker.parse('||ads.example.com^\n').cosmeticScript('https://www.example.com/'), '');
+
+// 在模拟 DOM 中执行生成脚本：写入样式表、隐藏已有元素、重复注入被守卫拦截
+const appended = [];
+const hidden = [];
+const mkEl = (sel) => ({ style: { setProperty: (k, v) => hidden.push(k + '=' + v) }, matches: (s) => s.split(',').includes(sel), querySelectorAll: () => [] });
+const fakeEls = [mkEl('.ad-box'), mkEl('.sponsor')];
+const sb = {
+  document: {
+    head: { appendChild: (el) => appended.push(el) },
+    documentElement: { appendChild: () => {} },
+    createElement: () => ({ id: '', textContent: '' }),
+    querySelectorAll: () => fakeEls
+  },
+  MutationObserver: class { observe() {} }
+};
+sb.globalThis = sb;
+vm.createContext(sb);
+vm.runInContext(script, sb);
+ok('adblock script appends style', appended.length === 1 && appended[0].textContent.includes('.ad-box{display:none!important}') && appended[0].textContent.includes('.sponsor{display:none!important}'));
+ok('adblock script hides matching elements', hidden.length === 2 && hidden[0] === 'display=none' && hidden[1] === 'display=none');
+vm.runInContext(script, sb);
+ok('adblock script re-injection guarded', appended.length === 1);
+
+// 内置规则文件
+const bundled = fs.readFileSync(path.join(__dirname, '../entry/src/main/resources/rawfile/adblock.txt'), 'utf8');
+const builtIn = AdBlocker.parse(bundled);
+ok('adblock bundled parsed', builtIn.ruleCount() > 100);
+eq('adblock bundled doubleclick', builtIn.shouldBlock('https://googleads.g.doubleclick.net/pagead/js/adsbygoogle.js', 'https://www.example.com/'), true);
+eq('adblock bundled baidu ad', builtIn.shouldBlock('https://pos.baidu.com/xx?type=1', 'https://www.example.com/'), true);
+eq('adblock bundled gdt', builtIn.shouldBlock('https://mi.gdt.qq.com/gdt_mview.fcg', 'https://www.example.com/'), true);
+ok('adblock bundled media not blocked', !builtIn.shouldBlock('https://upos-sz-mirror.bilivideo.com/upgcxcode/a.m4s?token=1', 'https://www.bilibili.com/')
+  && !builtIn.shouldBlock('https://cdn.example.com/movie.mp4', 'https://www.example.com/'));
+const ytSelectors = builtIn.cosmeticSelectors('https://www.youtube.com/watch?v=1');
+ok('adblock bundled youtube cosmetic', ytSelectors.includes('.ytp-ad-module') && ytSelectors.includes('.adsbygoogle'));
+ok('adblock bundled cosmetic host isolation', !builtIn.cosmeticSelectors('https://www.example.com/').includes('.ytp-ad-module'));
+ok('adblock bundled empty page', builtIn.cosmeticScript('').includes('.adsbygoogle'));
 
 // ---- MediaStore ----
 const store = new MediaStore(() => {});

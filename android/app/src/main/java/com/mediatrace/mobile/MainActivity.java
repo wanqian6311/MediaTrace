@@ -40,6 +40,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URLEncoder;
@@ -53,6 +54,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * MediaTrace 安卓版主界面：内置浏览器（WebView）+ 媒体发现面板 + DLNA 投屏面板。
@@ -104,6 +106,8 @@ public class MainActivity extends Activity {
     private TextView logText;
     private TextView deviceEmpty;
     private ListView deviceList;
+    private Switch adBlockSwitch;
+    private TextView adBlockStatus;
 
     private MediaAdapter mediaAdapter;
     private DeviceAdapter deviceAdapter;
@@ -113,6 +117,9 @@ public class MainActivity extends Activity {
     private ExecutorService ioPool;
 
     private String injectJs = "";
+    private AdBlocker adBlocker;
+    private volatile boolean adBlockEnabled = true;
+    private final AtomicInteger adBlockedCount = new AtomicInteger(0);
     private String currentPageUrl = "";
     private List<DlnaDevice> devices = new ArrayList<>();
     private String selectedDeviceId;
@@ -138,6 +145,8 @@ public class MainActivity extends Activity {
         prefs = new Prefs(this);
         ioPool = Executors.newCachedThreadPool();
         injectJs = readAsset("inject.js");
+        adBlocker = AdBlocker.parse(readAsset("adblock.txt"));
+        adBlockEnabled = prefs.isAdBlockEnabled();
         setContentView(R.layout.activity_main);
         bindViews();
         setupListeners();
@@ -253,6 +262,8 @@ public class MainActivity extends Activity {
         logText = (TextView) findViewById(R.id.log_text);
         deviceEmpty = (TextView) findViewById(R.id.device_empty);
         deviceList = (ListView) findViewById(R.id.device_list);
+        adBlockSwitch = (Switch) findViewById(R.id.adblock_switch);
+        adBlockStatus = (TextView) findViewById(R.id.adblock_status);
     }
 
     private void setupListeners() {
@@ -344,6 +355,22 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        // 广告拦截开关
+        adBlockSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (isChecked == adBlockEnabled) return;
+                adBlockEnabled = isChecked;
+                prefs.setAdBlockEnabled(isChecked);
+                refreshAdBlockUi();
+                if (isChecked) {
+                    toast("广告拦截已开启", "已按内置规则拦截广告与追踪请求，正在刷新页面", false);
+                } else {
+                    toast("广告拦截已关闭", "正在刷新页面", false);
+                }
+                webView.reload();
+            }
+        });
+        refreshAdBlockUi();
         btnMedia.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openSheet(false); }
         });
@@ -551,9 +578,33 @@ public class MainActivity extends Activity {
         store.addCandidate(url, "", "network", headers);
     }
 
+    private void refreshAdBlockUi() {
+        if (adBlockSwitch == null || adBlockStatus == null) return;
+        if (adBlockSwitch.isChecked() != adBlockEnabled) adBlockSwitch.setChecked(adBlockEnabled);
+        int rules = adBlocker == null ? 0 : adBlocker.ruleCount();
+        if (adBlockEnabled) {
+            adBlockStatus.setText("已拦截 " + adBlockedCount.get() + " 条广告请求 · 规则 " + rules + " 条");
+        } else {
+            adBlockStatus.setText("广告拦截已关闭 · 规则 " + rules + " 条");
+        }
+    }
+
     private void injectJs() {
         if (injectJs == null || injectJs.isEmpty() || webView == null) return;
         webView.evaluateJavascript(injectJs, null);
+        // 广告拦截：隐藏页面中的广告占位元素（通用选择器 + 当前站点专用选择器）
+        if (adBlockEnabled && adBlocker != null && currentPageUrl != null
+                && (currentPageUrl.startsWith("http://") || currentPageUrl.startsWith("https://"))) {
+            String script = adBlocker.cosmeticScript(currentPageUrl);
+            if (!script.isEmpty()) webView.evaluateJavascript(script, null);
+        }
+    }
+
+    private static WebResourceResponse blockedResponse() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("Access-Control-Allow-Origin", "*");
+        return new WebResourceResponse("text/plain", "utf-8", 200, "OK", headers, new ByteArrayInputStream(new byte[0]));
     }
 
     private class MtWebViewClient extends WebViewClient {
@@ -568,11 +619,21 @@ public class MainActivity extends Activity {
                             @Override public void run() { onMainFrameUrl(url); }
                         });
                     }
-                    if (MediaCore.classifyUrl(url, "") != null) {
+                    boolean isMedia = MediaCore.classifyUrl(url, "") != null;
+                    if (isMedia) {
                         final Map<String, String> headers = DlnaCore.normalizeHeaders(request.getRequestHeaders());
                         handler.post(new Runnable() {
                             @Override public void run() { onNetworkRequest(url, headers); }
                         });
+                    }
+                    // 广告拦截：主文档与媒体地址永不拦截，其余请求按规则返回空响应
+                    if (adBlockEnabled && !request.isForMainFrame() && !isMedia && adBlocker != null
+                            && adBlocker.shouldBlock(url, currentPageUrl)) {
+                        adBlockedCount.incrementAndGet();
+                        handler.post(new Runnable() {
+                            @Override public void run() { refreshAdBlockUi(); }
+                        });
+                        return blockedResponse();
                     }
                 }
             } catch (Exception ignored) { /* 拦截失败不影响页面加载 */ }
@@ -755,6 +816,7 @@ public class MainActivity extends Activity {
         }
         mediaList.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         btnMedia.setText("媒体 (" + items.size() + ")");
+        refreshAdBlockUi();
         if (castingActive && castingDevice != null) {
             btnDevices.setText("投屏中: " + castingDevice.name);
         } else {

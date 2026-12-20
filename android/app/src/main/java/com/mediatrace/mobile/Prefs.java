@@ -25,6 +25,12 @@ public class Prefs {
         sp.edit().putBoolean("detectionEnabled", value).apply();
     }
 
+    public boolean isAdBlockEnabled() { return sp.getBoolean("adBlockEnabled", true); }
+
+    public void setAdBlockEnabled(boolean value) {
+        sp.edit().putBoolean("adBlockEnabled", value).apply();
+    }
+
     public List<DlnaDevice> getDevices() {
         List<DlnaDevice> devices = new ArrayList<>();
         try {

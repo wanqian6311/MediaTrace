@@ -1,3 +1,4 @@
+import com.mediatrace.mobile.AdBlocker;
 import com.mediatrace.mobile.DlnaCore;
 import com.mediatrace.mobile.DlnaDevice;
 import com.mediatrace.mobile.MediaCore;
@@ -34,6 +35,17 @@ public class CoreTests {
         else { failed++; System.out.println("FAIL: " + name + " -> expected [" + expected + "] but got [" + actual + "]"); }
     }
 
+    private static String readFile(String path) throws Exception {
+        java.io.File file = new java.io.File(path);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) > 0) out.write(buffer, 0, count);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
     private static byte[] concat(byte[]... arrays) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (byte[] a : arrays) out.write(a, 0, a.length);
@@ -58,6 +70,7 @@ public class CoreTests {
         testDlna();
         testProbe();
         testStore();
+        testAdBlocker();
         System.out.println("passed=" + passed + " failed=" + failed);
         if (failed > 0) System.exit(1);
     }
@@ -393,5 +406,45 @@ public class CoreTests {
         // 7. 配对播放项：点击音频轨也应投视频轨并携带音频
         MediaItem paired = store.pairedPlaybackItem(merged);
         check("paired playback keeps audio", paired.audioUrl != null && paired.audioUrl.contains("30280.m4s"));
+    }
+
+    private static void testAdBlocker() throws Exception {
+        // ---- AdBlocker（广告拦截引擎） ----
+        String filterText = "! comment\n[Adblock Plus 2.0]\n||ads.example.com^\n||tracker.test^\n@@||tracker.test/allow^\n/banner/*\n||cdn.test^$third-party\n||first.test^$~third-party\n##.ad-box\nwww.example.com##.sponsor\nwww.example.com#@#.keep\nwww.example.com##+js(alert)\n";
+        AdBlocker blocker = AdBlocker.parse(filterText);
+        check("adblock domain block", blocker.shouldBlock("https://ads.example.com/a.js", "https://www.example.com/"));
+        check("adblock subdomain block", blocker.shouldBlock("https://img.ads.example.com/a.js", "https://www.example.com/"));
+        check("adblock unrelated allowed", !blocker.shouldBlock("https://www.example.com/app.js", "https://www.example.com/"));
+        check("adblock suffix trap", !blocker.shouldBlock("https://notads.example.com.evil.test/a.js", "https://www.example.com/"));
+        check("adblock exception domain path", !blocker.shouldBlock("https://tracker.test/allow/x.js", "https://www.example.com/"));
+        check("adblock exception path only", blocker.shouldBlock("https://tracker.test/other.js", "https://www.example.com/"));
+        check("adblock wildcard pattern", blocker.shouldBlock("https://img.example.com/banner/1.png", "https://www.example.com/"));
+        check("adblock third-party only same site", !blocker.shouldBlock("https://cdn.test/a.js", "https://www.cdn.test/"));
+        check("adblock third-party only cross site", blocker.shouldBlock("https://cdn.test/a.js", "https://www.example.com/"));
+        check("adblock first-party only cross site", !blocker.shouldBlock("https://first.test/a.js", "https://www.example.com/"));
+        check("adblock first-party only same site", blocker.shouldBlock("https://first.test/a.js", "https://m.first.test/"));
+        check("adblock non-http ignored", !blocker.shouldBlock("data:image/png;base64,xx", "https://www.example.com/"));
+        check("adblock rule count", blocker.ruleCount() == 8);
+        List<String> sels = blocker.cosmeticSelectors("https://www.example.com/watch");
+        check("adblock global cosmetic", sels.contains(".ad-box"));
+        check("adblock host cosmetic", sels.contains(".sponsor"));
+        check("adblock cosmetic exception and scriptlet skipped", !sels.contains(".keep") && !blocker.cosmeticSelectors("https://other.test/").contains(".sponsor"));
+        String script = blocker.cosmeticScript("https://www.example.com/watch");
+        check("adblock script content", script.contains("__mediatraceAdBlock") && script.contains(".ad-box{display:none!important}")
+                && script.contains("MutationObserver") && script.contains("display','none','important'"));
+        check("adblock script empty without cosmetic rules", AdBlocker.parse("||ads.example.com^\n").cosmeticScript("https://www.example.com/").isEmpty());
+        // 内置规则文件
+        String bundled = readFile("app/src/main/assets/adblock.txt");
+        AdBlocker builtIn = AdBlocker.parse(bundled);
+        check("adblock bundled parsed", builtIn.ruleCount() > 100);
+        check("adblock bundled doubleclick", builtIn.shouldBlock("https://googleads.g.doubleclick.net/pagead/js/adsbygoogle.js", "https://www.example.com/"));
+        check("adblock bundled baidu ad", builtIn.shouldBlock("https://pos.baidu.com/xx?type=1", "https://www.example.com/"));
+        check("adblock bundled gdt", builtIn.shouldBlock("https://mi.gdt.qq.com/gdt_mview.fcg", "https://www.example.com/"));
+        check("adblock bundled media not blocked", !builtIn.shouldBlock("https://upos-sz-mirror.bilivideo.com/upgcxcode/a.m4s?token=1", "https://www.bilibili.com/")
+                && !builtIn.shouldBlock("https://cdn.example.com/movie.mp4", "https://www.example.com/"));
+        List<String> ytSelectors = builtIn.cosmeticSelectors("https://www.youtube.com/watch?v=1");
+        check("adblock bundled youtube cosmetic", ytSelectors.contains(".ytp-ad-module") && ytSelectors.contains(".adsbygoogle"));
+        check("adblock bundled cosmetic host isolation", !builtIn.cosmeticSelectors("https://www.example.com/").contains(".ytp-ad-module"));
+        check("adblock bundled empty page", builtIn.cosmeticScript("").contains(".adsbygoogle"));
     }
 }

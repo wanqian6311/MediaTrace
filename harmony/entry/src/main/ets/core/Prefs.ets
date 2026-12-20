@@ -62,6 +62,14 @@ export class Prefs {
     this.put('detectionEnabled', value);
   }
 
+  isAdBlockEnabled(): boolean {
+    return this.getBool('adBlockEnabled', true);
+  }
+
+  saveAdBlockEnabled(value: boolean): void {
+    this.put('adBlockEnabled', value);
+  }
+
   getDevices(): DlnaDevice[] {
     const devices: DlnaDevice[] = [];
     try {

@@ -12,5 +12,8 @@ javac -encoding UTF-8 -d "$OUT" \
   "$ROOT/app/src/main/java/com/mediatrace/mobile/DlnaDevice.java" \
   "$ROOT/app/src/main/java/com/mediatrace/mobile/MediaItem.java" \
   "$ROOT/app/src/main/java/com/mediatrace/mobile/MediaStore.java" \
+  "$ROOT/app/src/main/java/com/mediatrace/mobile/AdBlocker.java" \
   "$ROOT/tests/CoreTests.java"
+# 在 android/ 目录下运行，便于测试读取 app/src/main/assets 下的资源文件
+cd "$ROOT"
 java -cp "$OUT" CoreTests

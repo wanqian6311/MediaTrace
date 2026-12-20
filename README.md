@@ -25,6 +25,7 @@ flowchart LR
 - **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、解析状态、**投屏**、**复制地址**、**清空**。
 - **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` 或 AVTransport Control URL、记住设备、**下一集投屏**。
 - **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
+- **广告拦截（去广告）**：内置 AdGuard / Adblock Plus 语法子集的精简规则（165 条：广告与追踪域名、通配符路径、通用与站点专用元素隐藏选择器）。请求拦截阶段直接屏蔽广告 / 追踪请求，同时注入 CSS 与 DOM 监听隐藏广告占位元素；安卓与鸿蒙共用同一份规则文件 `adblock.txt`，可在界面开关（默认开启）并查看已拦截数量。
 
 > **不支持 DRM 网页**：只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
 
@@ -44,25 +45,26 @@ flowchart LR
 2. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
 3. 首次投屏先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
 4. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 后，页面切集发现新地址会自动投到所选设备。
+5. 去广告：安卓在底部 **媒体 (n)** 面板顶部的 **广告拦截** 开关、鸿蒙在底部栏的 **去广告** 按钮切换（默认开启），面板中显示已拦截的广告请求数量；切换后会刷新当前页面。
 
 ## 仓库结构
 
 ```text
 .
 ├── android/                     # 安卓版（纯 Java，无 AndroidX / 第三方依赖）
-│   ├── app/src/main/            # 清单、Java 源码、assets（inject.js / home.html）、res 资源
+│   ├── app/src/main/            # 清单、Java 源码、assets（inject.js / home.html / adblock.txt）、res 资源
 │   ├── keystore/                # 调试签名（用于 CI 与本地产出签名一致的 APK）
-│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（109 项断言）
+│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（135 项断言，含 AdBlocker）
 │   ├── tools/build_apk.sh       # 不依赖 Gradle 的 APK 构建脚本
 │   ├── tools/test_core.sh       # 运行核心库单元测试
 │   └── README.md                # 安卓端详细说明
 ├── harmony/                     # 鸿蒙版（Stage 模型 ArkTS，API 12+）
 │   ├── entry/src/main/ets/      # core 核心库（MediaCore / DlnaCore / DlnaClient / MediaStore / Prefs）
 │   ├── entry/src/main/ets/pages/Index.ets   # 主页面（ArkWeb + 面板 + 投屏控制）
-│   ├── entry/src/main/resources/rawfile/    # inject.js / home.html（与安卓端保持一致）
-│   ├── tests/                   # 桌面 Node 严格类型检查 + 70 项核心行为测试
+│   ├── entry/src/main/resources/rawfile/    # inject.js / home.html / adblock.txt（与安卓端保持一致）
+│   ├── tests/                   # 桌面 Node 严格类型检查 + 99 项核心行为测试
 │   └── README.md                # 鸿蒙端详细说明
-├── tests/inject_test.js         # 共用注入脚本 inject.js 的 Node 沙箱测试
+├── tests/inject_test.js         # 共用资源（inject.js / home.html / adblock.txt）的 Node 沙箱与一致性测试
 ├── .github/workflows/release.yml  # CI：测试 → 打包 APK / 鸿蒙源码包 → 发布 Release
 ├── .github/release-notes.md     # Release 说明模板
 └── VERSION                      # 版本号（安卓 versionName / versionCode 与产物命名唯一来源）
@@ -88,10 +90,10 @@ flowchart LR
 
 ```bash
 # 核心库单元测试（不需要 Android SDK）
-bash android/tools/test_core.sh          # 109 项断言
+bash android/tools/test_core.sh          # 135 项断言
 
 # 注入脚本与双端资源一致性测试（需要 Node.js 18+）
-node tests/inject_test.js                # 12 项断言
+node tests/inject_test.js                # 13 项断言
 
 # 构建并签名 APK（不依赖 Gradle；版本号读取根目录 VERSION）
 ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
@@ -106,7 +108,7 @@ ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
 ### 鸿蒙
 
 ```bash
-# 桌面 Node 测试（严格类型检查 + 70 项核心行为测试，首次运行会安装 typescript）
+# 桌面 Node 测试（严格类型检查 + 99 项核心行为测试，首次运行会安装 typescript）
 bash harmony/tests/run_tests.sh
 ```
 
@@ -118,7 +120,7 @@ bash harmony/tests/run_tests.sh
 
 | 触发 | 行为 |
 | --- | --- |
-| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 109 项测试、注入脚本测试、鸿蒙类型检查与 70 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
+| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 135 项测试、注入脚本测试、鸿蒙类型检查与 99 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
 | `push` 标签 `v*`（如 `v1.0.19`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
 
 **发版流程：**
@@ -137,8 +139,8 @@ git push origin v1.0.20
 
 ## 验证状态
 
-- 安卓：核心库 109 项 JVM 断言、注入脚本 12 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
-- 鸿蒙：5 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，70 项行为测试通过；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
+- 安卓：核心库 135 项 JVM 断言（含广告拦截引擎与内置规则校验）、注入脚本 13 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
+- 鸿蒙：6 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，99 项行为测试通过（含广告拦截引擎与生成脚本的模拟 DOM 执行测试）；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
 - 详见 [`android/README.md`](android/README.md) 与 [`harmony/README.md`](harmony/README.md) 的“验证状态”与“已知限制”。
 
 ## 常见问题
@@ -154,6 +156,12 @@ git push origin v1.0.20
 - 确认“自动检测”已打开；打开后刷新网页并重新播放；
 - **DRM 加密网页不支持**；Blob/MSE、需要加密授权或使用短时效签名的媒体也可能无法识别、复制或投屏；
 - 移动 UA 下部分站点会返回移动版页面，可通过站点菜单切换桌面版。
+
+### 广告拦截没有生效 / 页面显示异常
+
+- 内置规则是 AdGuard / Adblock Plus 规则的**精简子集**（约 165 条）：支持 `||domain^`、`@@` 例外、通配符路径、`$third-party`、`##` 元素隐藏；**不支持**脚本注入（`##+js(...)`）、复杂选项（`$domain=`、`$csp` 等）和需要登录态的同域广告。
+- 视频贴片广告（如 YouTube 前贴片、部分国内站点的同域广告接口）可能无法完全去除，页面内仍可能看到短暂的广告占位或提示；遇到某站点功能异常（例如误隐藏了正常内容）时，可在面板中关闭 **广告拦截** 后刷新页面。
+- 规则文件位于 `android/app/src/main/assets/adblock.txt` 与 `harmony/entry/src/main/resources/rawfile/adblock.txt`（两份必须保持字节一致，CI 会校验），可按相同语法自行增删规则。
 
 ### 安卓与鸿蒙的差异
 

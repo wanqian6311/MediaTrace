@@ -11,6 +11,7 @@
 - **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、域名、地址、状态、**投屏**、**复制地址**、**清空**。
 - **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` / AVTransport Control URL、选择 / 记住设备、删除、**下一集投屏**。
 - **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
+- **广告拦截**：内置 `rawfile/adblock.txt` 规则（AdGuard / Adblock Plus 语法子集，165 条）；`AdBlocker.ets` 解析规则，`onInterceptRequest` 对广告 / 追踪请求返回空响应（主文档与媒体地址永不拦截），并注入 CSS + MutationObserver 隐藏广告元素；底部栏有 **去广告** 开关（默认开启），媒体面板显示已拦截数量。
 
 ## 与上游方法的对应关系
 
@@ -43,15 +44,16 @@ harmony/
         ├── ets/core/DlnaCore.ets
         ├── ets/core/DlnaClient.ets
         ├── ets/core/MediaStore.ets
+        ├── ets/core/AdBlocker.ets            # 广告拦截规则解析与匹配
         ├── ets/core/Prefs.ets
         └── resources/
             ├── base/element/*.json
             ├── base/media/app_icon.png、start_icon.png
             ├── base/profile/main_pages.json
-            └── rawfile/inject.js、home.html
+            └── rawfile/inject.js、home.html、adblock.txt
 └── tests/                                   # 桌面 Node 测试（不参与 HAP 构建）
     ├── run_tests.sh                         # 严格类型检查 + 编译 + 行为测试
-    ├── core_tests.js                        # 70 项核心行为断言
+    ├── core_tests.js                        # 99 项核心行为断言
     ├── stubs.d.ts                           # @kit.* 最小类型签名
     ├── shims/kit-arkts.js                   # Node 端模拟 @kit.ArkTS 的 url / util
     ├── tsconfig.check.json / tsconfig.build.json
@@ -80,7 +82,7 @@ harmony/
 bash harmony/tests/run_tests.sh
 ```
 
-脚本会把 `entry/src/main/ets/core/*.ets` 复制为 `.ts`，用 TypeScript 严格模式检查全部 5 个核心模块，再把 `MediaCore` / `DlnaCore` / `MediaStore` 编译为 CommonJS 并运行 `core_tests.js`（70 项断言）。首次运行会在 `harmony/tests/` 下安装 `typescript` 开发依赖（需 Node.js 18+ 与 npm）。
+脚本会把 `entry/src/main/ets/core/*.ets` 复制为 `.ts`，用 TypeScript 严格模式检查全部 6 个核心模块，再把 `MediaCore` / `DlnaCore` / `MediaStore` / `AdBlocker` 编译为 CommonJS 并运行 `core_tests.js`（99 项断言，含在模拟 DOM 中执行广告隐藏脚本的测试）。首次运行会在 `harmony/tests/` 下安装 `typescript` 开发依赖（需 Node.js 18+ 与 npm）。
 
 ## 发布包说明
 
@@ -95,7 +97,7 @@ bash harmony/tests/run_tests.sh
 
 ## 验证状态
 
-- `MediaCore.ets`、`DlnaCore.ets`、`MediaStore.ets`、`DlnaClient.ets`、`Prefs.ets` 已通过 TypeScript 严格模式类型检查；并用 Node 模拟 `@kit.ArkTS` 的 `url`/`util` 运行了 70 项行为测试（分类、轨道推断、腾讯/优酷分组、M3U8/FLV/MP4 解析、设备描述解析、DIDL/SOAP、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对等），全部通过（`bash harmony/tests/run_tests.sh`，GitHub Actions 的 harmony 任务同样执行）。
+- `MediaCore.ets`、`DlnaCore.ets`、`MediaStore.ets`、`DlnaClient.ets`、`Prefs.ets`、`AdBlocker.ets` 已通过 TypeScript 严格模式类型检查；并用 Node 模拟 `@kit.ArkTS` 的 `url`/`util` 运行了 99 项行为测试（分类、轨道推断、腾讯/优酷分组、M3U8/FLV/MP4 解析、设备描述解析、DIDL/SOAP、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对、广告拦截规则与隐藏脚本执行等），全部通过（`bash harmony/tests/run_tests.sh`，GitHub Actions 的 harmony 任务同样执行）。
 - `Index.ets` 的非 UI 逻辑段已通过类型检查；`inject.js` 与安卓版共用，已在 `tests/inject_test.js` 中验证并校验双端文件一致。
 - **本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机/模拟器运行**。首次在 DevEco 中打开时如遇 API 版本差异，请按报错提示微调（重点关注：`javaScriptOnDocumentStart` 需 API 11+、`WebCookieManager.fetchCookieSync` 需 API 12、`UDPSocket.setExtraOptions` 的选项字段随 SDK 版本可能略有差异，相关调用均已包裹 try/catch）。
 
@@ -105,3 +107,4 @@ bash harmony/tests/run_tests.sh
 - 鸿蒙端未从 `onInterceptRequest` 读取请求头，播放用请求头由页面地址默认 Referer/Origin、WebView UA 与 Cookie（`fetchCookieSync`）构造；对请求头校验严格的站点可能无法投屏。
 - 电视直接访问媒体地址：自定义请求头通过 DIDL-Lite 的 `mt:HttpHeaders` 传递，兼容性取决于电视；B 站 DASH 的 `m4s + CurrentAudioURI` 仅部分设备支持。
 - 未实现上游 iOS 专用的 AirPlay `.local` 地址查找。
+- 广告拦截为内置精简规则，不支持脚本注入（`##+js(...)`）与复杂选项；同域广告、视频贴片广告可能无法完全去除，误伤页面时可在底部栏关闭 **去广告**。

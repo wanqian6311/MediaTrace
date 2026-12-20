@@ -5,6 +5,7 @@ import { util } from '@kit.ArkTS';
 import { DlnaCore, DlnaDevice } from '../core/DlnaCore';
 import { DlnaClient, FlvInfo, M3u8Info, Mp4Info } from '../core/DlnaClient';
 import { MediaCore } from '../core/MediaCore';
+import { AdBlocker } from '../core/AdBlocker';
 import { DashEntry, MediaItem, MediaStore } from '../core/MediaStore';
 import { Prefs } from '../core/Prefs';
 
@@ -74,6 +75,8 @@ struct Index {
   @State urlInput: string = '';
   @State progress: number = 0;
   @State detectEnabled: boolean = true;
+  @State adBlockEnabled: boolean = true;
+  @State adBlockedCount: number = 0;
 
   @State items: MediaItem[] = [];
   @State devices: DlnaDevice[] = [];
@@ -99,6 +102,7 @@ struct Index {
   @State castPercent: number = 0;
 
   private injectJs: string = '';
+  private adBlocker: AdBlocker = AdBlocker.parse('');
   private userAgent: string = '';
   private currentPageUrl: string = '';
   private castingDevice: DlnaDevice | null = null;
@@ -123,6 +127,7 @@ struct Index {
     });
     this.prefs.init(context);
     this.detectEnabled = this.prefs.isDetectionEnabled();
+    this.adBlockEnabled = this.prefs.isAdBlockEnabled();
     this.rememberDevice = this.prefs.isRememberDevice();
     this.autoCastNext = this.prefs.isAutoCastNext();
     this.devices = this.prefs.getDevices();
@@ -136,6 +141,12 @@ struct Index {
       this.scripts = [{ script: this.injectJs, scriptRules: ['*'] }];
     } catch (e) {
       this.injectJs = '';
+    }
+    try {
+      const adBytes: Uint8Array = context.resourceManager.getRawFileContentSync('adblock.txt');
+      this.adBlocker = AdBlocker.parse(util.TextDecoder.create('utf-8').decodeToString(adBytes));
+    } catch (e) {
+      this.adBlocker = AdBlocker.parse('');
     }
   }
 
@@ -199,6 +210,18 @@ struct Index {
     }
   }
 
+  private onAdBlockToggle(): void {
+    const next: boolean = !this.adBlockEnabled;
+    this.adBlockEnabled = next;
+    this.prefs.saveAdBlockEnabled(next);
+    if (next) {
+      this.showToast('广告拦截已开启：已按内置规则拦截广告与追踪请求，正在刷新页面');
+    } else {
+      this.showToast('广告拦截已关闭，正在刷新页面');
+    }
+    this.reload();
+  }
+
   private onBridgeMessage(json: string): void {
     try {
       const msg: BridgeMessage = JSON.parse(json) as BridgeMessage;
@@ -240,13 +263,27 @@ struct Index {
   }
 
   private injectToPage(): void {
-    if (this.injectJs.length === 0) return;
-    try {
-      this.webController.runJavaScript(this.injectJs).catch(() => {
-        // 页面尚未就绪时忽略，onPageEnd 会再次注入
-      });
-    } catch (e) {
-      // 控制器尚未绑定时忽略
+    if (this.injectJs.length > 0) {
+      try {
+        this.webController.runJavaScript(this.injectJs).catch(() => {
+          // 页面尚未就绪时忽略，onPageEnd 会再次注入
+        });
+      } catch (e) {
+        // 控制器尚未绑定时忽略
+      }
+    }
+    // 广告拦截：隐藏页面中的广告占位元素（通用选择器 + 当前站点专用选择器）
+    if (this.adBlockEnabled && this.currentPageUrl.startsWith('http')) {
+      const script: string = this.adBlocker.cosmeticScript(this.currentPageUrl);
+      if (script.length > 0) {
+        try {
+          this.webController.runJavaScript(script).catch(() => {
+            // 页面尚未就绪时忽略
+          });
+        } catch (e) {
+          // 控制器尚未绑定时忽略
+        }
+      }
     }
   }
 
@@ -914,11 +951,28 @@ struct Index {
             try {
               const url: string = event.request.getRequestUrl();
               if (url.startsWith('http://') || url.startsWith('https://')) {
-                if (event.request.isMainFrame() && event.request.getRequestMethod().toUpperCase() === 'GET') {
+                const isMain: boolean = event.request.isMainFrame();
+                if (isMain && event.request.getRequestMethod().toUpperCase() === 'GET') {
                   this.onMainFrameUrl(url);
                 }
-                if (MediaCore.classifyUrl(url, '') !== null) {
+                const isMedia: boolean = MediaCore.classifyUrl(url, '') !== null;
+                if (isMedia) {
                   this.store.addCandidate(url, '', 'network', null);
+                }
+                // 广告拦截：主文档与媒体地址永不拦截，其余请求按规则返回空响应
+                if (this.adBlockEnabled && !isMain && !isMedia && this.adBlocker.shouldBlock(url, this.currentPageUrl)) {
+                  this.adBlockedCount = this.adBlockedCount + 1;
+                  const blocked = new WebResourceResponse();
+                  blocked.setResponseData('');
+                  blocked.setResponseEncoding('utf-8');
+                  blocked.setResponseMimeType('text/plain');
+                  blocked.setResponseCode(200);
+                  blocked.setReasonMessage('OK');
+                  blocked.setResponseHeader([
+                    { headerKey: 'Cache-Control', headerValue: 'no-store' },
+                    { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+                  ]);
+                  return blocked;
                 }
               }
             } catch (e) {
@@ -963,6 +1017,17 @@ struct Index {
             Text('自动检测').fontSize(12).fontColor(COLOR_TEXT).margin({ left: 2 })
           }
           .alignItems(VerticalAlign.Center)
+
+          Text('去广告')
+            .fontSize(12)
+            .fontColor(this.adBlockEnabled ? '#FFFFFF' : COLOR_TEXT)
+            .height(36).textAlign(TextAlign.Center)
+            .padding({ top: 9, left: 8, right: 8 })
+            .backgroundColor(this.adBlockEnabled ? COLOR_PRIMARY : '#F2F2F7')
+            .borderRadius(18).margin({ left: 6 })
+            .onClick(() => {
+              this.onAdBlockToggle();
+            })
 
           Text('媒体 (' + this.items.length + ')')
             .fontSize(12).fontColor(COLOR_TEXT).layoutWeight(1).height(36).textAlign(TextAlign.Center)
@@ -1055,6 +1120,14 @@ struct Index {
           })
       }
       .width('100%').padding({ left: 16, right: 12, top: 10, bottom: 6 }).alignItems(VerticalAlign.Center)
+
+      Row() {
+        Text(this.adBlockEnabled
+          ? ('广告拦截已开启 · 已拦截 ' + this.adBlockedCount + ' 条广告请求 · 规则 ' + this.adBlocker.ruleCount() + ' 条')
+          : ('广告拦截已关闭 · 规则 ' + this.adBlocker.ruleCount() + ' 条'))
+          .fontSize(11).fontColor(COLOR_SECONDARY).layoutWeight(1)
+      }
+      .width('100%').padding({ left: 16, right: 12, bottom: 4 })
 
       if (this.items.length === 0) {
         Column() {

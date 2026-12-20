@@ -11,6 +11,7 @@
 - **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、域名、完整地址、解析状态（HLS 点播/直播、已读取元数据 KB 数、合并音视频轨等）、**投屏**、**复制地址**、**清空**（清空后抑制旧地址直到页面切换）。
 - **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` 或 AVTransport Control URL、选择 / 记住设备、删除设备、**下一集投屏**。
 - **投屏控制**：底部控制条显示设备名与进度（每 4 秒查询 `GetPositionInfo`）、拖动进度条发送 `Seek(REL_TIME)`、停止投屏（发送 `Stop`）。
+- **广告拦截**：内置 `assets/adblock.txt` 规则（AdGuard / Adblock Plus 语法子集，165 条）；`AdBlocker.java` 解析规则，`shouldInterceptRequest` 对广告 / 追踪请求返回空响应（主文档与媒体地址永不拦截），并向页面注入 CSS + MutationObserver 隐藏广告元素；媒体面板顶部有开关（默认开启）与已拦截数量显示。
 
 ## 与上游方法的对应关系
 
@@ -34,6 +35,7 @@ android/
 ├── app/src/main/
 │   ├── AndroidManifest.xml
 │   ├── assets/inject.js          # 页面注入脚本（安卓与鸿蒙共用同一份）
+│   ├── assets/adblock.txt        # 广告拦截规则（AdGuard / ABP 语法子集，与鸿蒙共用）
 │   ├── assets/home.html          # 内置首页
 │   ├── java/com/mediatrace/mobile/
 │   │   ├── MainActivity.java     # 浏览器 + 面板 + 投屏控制
@@ -43,6 +45,7 @@ android/
 │   │   ├── MediaItem.java
 │   │   ├── DlnaCore.java         # DLNA 协议辅助（纯 Java）
 │   │   ├── DlnaClient.java       # SSDP/SOAP/HTTP（纯 Java）
+│   │   ├── AdBlocker.java        # 广告拦截规则解析与匹配（纯 Java）
 │   │   ├── DlnaDevice.java
 │   │   ├── Prefs.java            # 设置与设备持久化
 │   │   ├── MediaAdapter.java / DeviceAdapter.java
@@ -87,8 +90,9 @@ Windows PowerShell 也可以直接调用 Git Bash 执行上述脚本；如果 `b
 ```bash
 cd android
 ./tools/test_core.sh
-# 109 项断言：分类、YouTube/抖音/M4S 轨道、FLV onMetaData、MP4 mvhd、M3U8、腾讯/优酷分组、
-# DIDL/SOAP/设备描述解析、M3U8/MP4 探测、分片归组、清空抑制、M4S 延迟归类与 B 站音视频配对等
+# 135 项断言：分类、YouTube/抖音/M4S 轨道、FLV onMetaData、MP4 mvhd、M3U8、腾讯/优酷分组、
+# DIDL/SOAP/设备描述解析、M3U8/MP4 探测、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对、
+# 广告拦截（域名/例外/通配符/$third-party/元素隐藏/生成脚本/内置规则）等
 ```
 
 ## 安装与使用
@@ -102,7 +106,7 @@ cd android
 ## 验证状态
 
 - 已在本机与 GitHub Actions（ubuntu-latest，JDK 17，Android SDK `platforms;android-34` + `build-tools;35.0.0`）用 Android SDK 工具链完成 `aapt2` 编译、`javac` 编译、`d8` 生成 DEX、`zipalign`、`apksigner` 签名，`aapt2 dump badging` 确认包名 `com.mediatrace.mobile`、启动 Activity、权限与资源（`assets/inject.js`、`assets/home.html`）均正确。
-- 核心库 109 项 JVM 断言全部通过；`inject.js` 在 Node 沙箱中通过 `tests/inject_test.js` 验证了资源计时、DOM 扫描、fetch/XHR 钩子、去重、重复注入守卫与双端资源一致性。
+- 核心库 135 项 JVM 断言全部通过（含 `AdBlocker` 与内置 `adblock.txt` 规则校验）；`inject.js` 在 Node 沙箱中通过 `tests/inject_test.js` 验证了资源计时、DOM 扫描、fetch/XHR 钩子、去重、重复注入守卫与双端资源（`inject.js`、`home.html`、`adblock.txt`）一致性。
 - **未在真机或模拟器上实际运行**（本机未安装模拟器系统镜像），WebView 版本差异、具体网站兼容性需以真机为准。
 
 ## 已知限制
@@ -112,3 +116,4 @@ cd android
 - 安卓系统 WebView 对 HLS（m3u8）原生播放支持有限，页面可能无法直接播放 m3u8，但地址发现、复制与投屏不受影响。
 - 未移植上游 iOS 专用的 AirPlay `.local` 地址查找；移动 UA 下部分站点返回移动页，可用站点菜单切换桌面版或期待后续适配。
 - 仅使用 `addJavascriptInterface` 暴露一个 `post(String)` 方法，只解析固定的检测消息类型，不执行网页传入的代码。
+- 广告拦截为内置精简规则，不支持脚本注入（`##+js(...)`）与复杂选项；同域广告、视频贴片广告可能无法完全去除，误伤页面时可在媒体面板关闭 **广告拦截**。

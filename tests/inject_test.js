@@ -18,8 +18,8 @@ function ok(name, cond, detail) {
   process.exitCode = 1;
 }
 
-// 安卓与鸿蒙各自持有一份 inject.js / home.html，必须保持字节一致
-for (const file of ['inject.js', 'home.html']) {
+// 安卓与鸿蒙各自持有一份 inject.js / home.html / adblock.txt，必须保持字节一致
+for (const file of ['inject.js', 'home.html', 'adblock.txt']) {
   const a = fs.readFileSync(path.join(ANDROID_ASSETS, file));
   const b = fs.readFileSync(path.join(HARMONY_RAWFILE, file));
   ok('shared asset identical: ' + file, a.equals(b));
