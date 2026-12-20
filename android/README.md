@@ -1,6 +1,6 @@
 # MediaTrace 安卓版（非官方移植）
 
-> 本目录是基于 [MediaTrace](../../README.md) 开源方法的**修改版本**，不是官方原始版本，仅限非商业使用，不得用于人工智能或机器学习数据训练。原项目名称、来源与《使用与授权声明》见仓库根目录 `README.md`。
+> 本目录是基于 [MediaTrace](https://github.com/suaptv/MediaTrace)（原作者：Su Plus）开源方法的**修改版本**，不是官方原始版本，仅限非商业使用，不得用于人工智能或机器学习数据训练。原项目名称、来源与《使用与授权声明》见仓库根目录 [`README.md`](../README.md)。
 
 在应用内打开网页（内置浏览器），自动发现当前网页的 M3U8 / MP4 / FLV / M4S / 分片流地址，并投屏到局域网 DLNA 设备（电视、投影、播放器）。发现与投屏思路与上游浏览器扩展一致，只是把“扩展 + Native Host”合并进了一个 App。
 
@@ -50,15 +50,16 @@ android/
 ├── tests/CoreTests.java          # 与上游 test/*.test.js 对齐的 JVM 单元测试
 ├── tools/build_apk.sh            # 不依赖 Gradle 的 APK 构建脚本
 ├── tools/test_core.sh            # 运行核心库单元测试
+├── keystore/mediatrace-debug.jks # 调试签名（CI 与本地构建共用，保证签名一致）
 ├── build.gradle.kts / settings.gradle.kts / app/build.gradle.kts
-└── dist/MediaTrace-Android.apk   # 已编译并签名的安装包（调试签名）
+└── dist/                         # 构建输出目录（不提交到仓库，APK 由 Actions 发布到 Releases）
 ```
 
 ## 构建
 
 环境要求：JDK 17+（`javac`、`java`、`jar`、`keytool`）；Android SDK 已安装 `platforms;android-34` 与 `build-tools;35.0.0`（`aapt2`、`zipalign`、`d8`、`apksigner`）。纯 Android 框架 API 实现，不依赖 AndroidX 或其它第三方库。
 
-### 方式一：命令行脚本（本仓库验证过）
+### 方式一：命令行脚本（本仓库与 GitHub Actions 均使用此方式）
 
 ```bash
 # Git Bash / macOS / Linux
@@ -66,8 +67,12 @@ export ANDROID_HOME=/path/to/Android/Sdk      # 默认取 %LOCALAPPDATA%\Android
 export JAVA_HOME=/path/to/jdk17+
 cd android
 ./tools/build_apk.sh
-# 产物：android/dist/MediaTrace-Android.apk（自动生成调试签名，可直接 adb install）
+# 产物：android/dist/MediaTrace-Android.apk（默认使用 keystore/mediatrace-debug.jks 调试签名，可直接 adb install）
 ```
+
+- 版本号读取仓库根目录 `VERSION`（`主.次.修订`），`versionName` 取该值，`versionCode` 自动按 `主*10000 + 次*100 + 修订` 计算；可用环境变量 `VERSION_NAME` / `VERSION_CODE` 覆盖。
+- 默认签名：`keystore/mediatrace-debug.jks`（storepass / keypass 均为 `android`，alias `mediatrace`）。使用自己的签名：`MT_KEYSTORE=... MT_KEYSTORE_PASS=... MT_KEY_ALIAS=... MT_KEY_PASS=... ./tools/build_apk.sh`。
+- 推送 `v*` 标签后，GitHub Actions（`.github/workflows/release.yml`）会自动执行测试、构建并把 APK 上传到 Releases。
 
 Windows PowerShell 也可以直接调用 Git Bash 执行上述脚本；如果 `build-tools;34.0.0` 的 `d8` 在较新 JDK 上出现内部错误，请使用脚本默认的 `35.0.0`（可用 `BUILD_TOOLS_VERSION` 覆盖）。
 
@@ -88,7 +93,7 @@ cd android
 
 ## 安装与使用
 
-1. 安装 `dist/MediaTrace-Android.apk`（或 Android Studio 运行），首次启动会进入内置首页。
+1. 安装 APK：从仓库 Releases 页面下载 `MediaTrace-Android.apk`（或按上文本地构建 / Android Studio 运行），首次启动会进入内置首页。
 2. 在顶部地址栏输入视频网站地址，或点击首页站点入口；开始播放视频。
 3. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
 4. 首次投屏需先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
@@ -96,8 +101,8 @@ cd android
 
 ## 验证状态
 
-- 已在本机用 Android SDK 工具链完成 `aapt2` 编译、`javac` 编译、`d8` 生成 DEX、`zipalign`、`apksigner` 签名，`aapt2 dump badging` 确认包名 `com.mediatrace.mobile`、启动 Activity、权限与资源（`assets/inject.js`、`assets/home.html`）均正确。
-- 核心库 109 项 JVM 断言全部通过；`inject.js` 在 Node 沙箱中验证了资源计时、DOM 扫描、去重与重复注入守卫。
+- 已在本机与 GitHub Actions（ubuntu-latest，JDK 17，Android SDK `platforms;android-34` + `build-tools;35.0.0`）用 Android SDK 工具链完成 `aapt2` 编译、`javac` 编译、`d8` 生成 DEX、`zipalign`、`apksigner` 签名，`aapt2 dump badging` 确认包名 `com.mediatrace.mobile`、启动 Activity、权限与资源（`assets/inject.js`、`assets/home.html`）均正确。
+- 核心库 109 项 JVM 断言全部通过；`inject.js` 在 Node 沙箱中通过 `tests/inject_test.js` 验证了资源计时、DOM 扫描、fetch/XHR 钩子、去重、重复注入守卫与双端资源一致性。
 - **未在真机或模拟器上实际运行**（本机未安装模拟器系统镜像），WebView 版本差异、具体网站兼容性需以真机为准。
 
 ## 已知限制

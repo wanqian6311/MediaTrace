@@ -2,6 +2,10 @@
 # 不依赖 Gradle / Android Studio，直接用 Android SDK 命令行工具编译并签名 APK。
 # 需要：JDK 17+（javac/jar/keytool/java）与 Android SDK（platforms;android-34、build-tools;35.0.0）。
 # 用法：ANDROID_HOME=/path/to/Android/Sdk ./tools/build_apk.sh
+# 可选环境变量：
+#   VERSION_NAME / VERSION_CODE   覆盖 VERSION 文件中的版本号与自动推导的 versionCode
+#   MT_KEYSTORE / MT_KEYSTORE_PASS / MT_KEY_ALIAS / MT_KEY_PASS   使用自定义签名（默认使用仓库内调试签名）
+#   BUILD_TOOLS_VERSION / PLATFORM_VERSION   覆盖 SDK 组件版本
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,9 +16,20 @@ BT="$SDK/build-tools/$BT_VERSION"
 ANDROID_JAR="$SDK/platforms/$PLATFORM_VERSION/android.jar"
 OUT="$ROOT/build/apk"
 DIST="$ROOT/dist"
-DIST="$ROOT/dist"
 APP_ID="com.mediatrace.mobile"
-VERSION_NAME="$(tr -d '\r\n' < "$ROOT/../VERSION" 2>/dev/null || echo 1.0.18)"
+VERSION_FILE="$ROOT/../VERSION"
+
+if [ -z "${VERSION_NAME:-}" ]; then
+  if [ -f "$VERSION_FILE" ]; then
+    VERSION_NAME="$(tr -d '\r\n ' < "$VERSION_FILE")"
+  else
+    VERSION_NAME="1.0.19"
+  fi
+fi
+if [ -z "${VERSION_CODE:-}" ]; then
+  # 1.0.19 -> 10019（major*10000 + minor*100 + patch），保证每次发版 versionCode 递增
+  VERSION_CODE="$(echo "$VERSION_NAME" | awk -F. '{ printf "%d", ($1 * 10000) + ($2 * 100) + $3 }')"
+fi
 
 if [ ! -f "$ANDROID_JAR" ]; then
   echo "找不到 $ANDROID_JAR" >&2
@@ -30,15 +45,30 @@ exe() { if [ -x "$1.exe" ]; then echo "$1.exe"; else echo "$1"; fi; }
 AAPT2="$(exe "$BT/aapt2")"
 ZIPALIGN="$(exe "$BT/zipalign")"
 JAVA="java"; JAVAC="javac"; JAR="jar"; KEYTOOL="keytool"
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java.exe" ]; then JAVA="$JAVA_HOME/bin/java.exe"; fi
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac.exe" ]; then JAVAC="$JAVA_HOME/bin/javac.exe"; fi
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/jar.exe" ]; then JAR="$JAVA_HOME/bin/jar.exe"; fi
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool.exe" ]; then KEYTOOL="$JAVA_HOME/bin/keytool.exe"; fi
+if [ -n "${JAVA_HOME:-}" ]; then
+  for tool in java javac jar keytool; do
+    if [ -x "$JAVA_HOME/bin/$tool.exe" ]; then
+      case "$tool" in
+        java) JAVA="$JAVA_HOME/bin/java.exe" ;;
+        javac) JAVAC="$JAVA_HOME/bin/javac.exe" ;;
+        jar) JAR="$JAVA_HOME/bin/jar.exe" ;;
+        keytool) KEYTOOL="$JAVA_HOME/bin/keytool.exe" ;;
+      esac
+    elif [ -x "$JAVA_HOME/bin/$tool" ]; then
+      case "$tool" in
+        java) JAVA="$JAVA_HOME/bin/java" ;;
+        javac) JAVAC="$JAVA_HOME/bin/javac" ;;
+        jar) JAR="$JAVA_HOME/bin/jar" ;;
+        keytool) KEYTOOL="$JAVA_HOME/bin/keytool" ;;
+      esac
+    fi
+  done
+fi
 
 rm -rf "$OUT"
-mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$DIST" "$DIST"
+mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$DIST"
 
-echo "[1/7] 编译资源 (aapt2 compile)"
+echo "[1/7] 编译资源 (aapt2 compile)  versionName=$VERSION_NAME versionCode=$VERSION_CODE"
 "$AAPT2" compile --dir "$ROOT/app/src/main/res" -o "$OUT/res.zip"
 
 echo "[2/7] 生成资源与清单 (aapt2 link)"
@@ -53,7 +83,7 @@ sed "s/<manifest /<manifest package=\"$APP_ID\" /" "$ROOT/app/src/main/AndroidMa
   --java "$OUT/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
-  --version-code 1 \
+  --version-code "$VERSION_CODE" \
   --version-name "$VERSION_NAME" \
   --auto-add-overlay
 
@@ -72,18 +102,35 @@ echo "[5/7] 打包 APK"
 "$ZIPALIGN" -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
 
 echo "[6/7] 签名 APK"
-KEYSTORE="${MT_KEYSTORE:-$OUT/debug.keystore}"
+KEYSTORE="${MT_KEYSTORE:-$ROOT/keystore/mediatrace-debug.jks}"
+KEY_ALIAS="${MT_KEY_ALIAS:-mediatrace}"
+KEYSTORE_PASS="${MT_KEYSTORE_PASS:-android}"
+KEY_PASS="${MT_KEY_PASS:-$KEYSTORE_PASS}"
 if [ ! -f "$KEYSTORE" ]; then
-  "$KEYTOOL" -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+  if [ -n "${MT_KEYSTORE:-}" ]; then
+    echo "找不到指定的签名文件：$KEYSTORE" >&2
+    exit 1
+  fi
+  # 仓库内调试签名缺失时临时生成一个（仅用于本地调试）
+  KEYSTORE="$OUT/debug.keystore"
+  KEY_ALIAS="androiddebugkey"
+  KEYSTORE_PASS="android"; KEY_PASS="android"
+  "$KEYTOOL" -genkeypair -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" -keypass "$KEY_PASS" \
+    -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=MediaTrace Debug,O=MediaTrace,C=CN" >/dev/null 2>&1
 fi
 "$JAVA" -cp "$BT/lib/apksigner.jar" com.android.apksigner.ApkSignerTool sign \
-  --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey \
+  --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEY_PASS" \
+  --ks-key-alias "$KEY_ALIAS" \
   --out "$DIST/MediaTrace-Android.apk" "$OUT/aligned.apk"
 
 echo "[7/7] 校验签名"
-"$JAVA" -cp "$BT/lib/apksigner.jar" com.android.apksigner.ApkSignerTool verify --verbose "$DIST/MediaTrace-Android.apk" | head -5
+"$JAVA" -cp "$BT/lib/apksigner.jar" com.android.apksigner.ApkSignerTool verify --verbose "$DIST/MediaTrace-Android.apk" > "$OUT/verify.txt" 2>&1
+head -5 "$OUT/verify.txt"
 ls -la "$DIST/MediaTrace-Android.apk"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$DIST" && sha256sum MediaTrace-Android.apk)
+elif command -v shasum >/dev/null 2>&1; then
+  (cd "$DIST" && shasum -a 256 MediaTrace-Android.apk)
+fi
 echo "完成：$DIST/MediaTrace-Android.apk"

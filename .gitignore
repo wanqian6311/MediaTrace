@@ -1,0 +1,5 @@
+.DS_Store
+Thumbs.db
+.workbuddy-ai/
+node_modules/
+harmony/tests/build/

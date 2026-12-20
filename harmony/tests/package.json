@@ -1,0 +1,11 @@
+{
+  "name": "mediatrace-harmony-core-tests",
+  "private": true,
+  "description": "在桌面 Node 环境对鸿蒙核心 ArkTS 模块做严格类型检查与行为测试",
+  "scripts": {
+    "test": "bash ./run_tests.sh"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  }
+}

@@ -1,441 +1,164 @@
-<p align="center">
-  <img src="docs/images/mediatrace-hero.png" alt="MediaTrace 从网页发现视频并投屏到电视" width="100%">
+# MediaTrace 移动端（安卓 / 鸿蒙）
+
+<p>
+  <img src="https://github.com/wanqian6311/MediaTrace/actions/workflows/release.yml/badge.svg" alt="Build &amp; Release">
 </p>
 
-<h1 align="center">MediaTrace</h1>
+在手机 / 平板的应用内浏览器中打开视频网页，自动发现当前页面的 **M3U8 · MP4 · FLV · M4S · 网页媒体分片** 地址，并推送到局域网 **DLNA** 设备（电视、投影、播放器）。
 
-<p align="center"><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
-
-<p align="center">
-  在 Safari、Chrome 与 Microsoft Edge 中发现当前网页的视频地址，并推送到局域网 DLNA 设备(比如电视)。
-</p>
-
-<p align="center">
-  支持 M3U8 · MP4 · FLV · M4S · 网页媒体分片 · 使用DLNA协议将网页中视频地址推送到电视 
-</p>
+> **修改版本声明**：本项目是基于 [MediaTrace](https://github.com/suaptv/MediaTrace)（原作者：Su Plus）开源方法移植的**移动端修改版本**，不是官方原始版本。原项目为浏览器扩展 + Native Host 形态；本仓库只保留安卓与鸿蒙两个端的实现，并沿用原项目的《使用与授权声明》（见文末）。仅限非商业使用，禁止人工智能 / 机器学习数据训练。
 
 ---
 
 ## 它能做什么
 
-打开视频网站并开始播放，MediaTrace 会在浏览器工具栏显示发现数量。点击图标即可查看媒体地址、视频时长和直播/点播类型，也可以复制地址或投屏到电视。
-
 ```mermaid
 flowchart LR
-    A[打开网页并播放视频] --> B[MediaTrace 自动发现媒体]
-    B --> C[查看或复制视频地址]
-    B --> D[选择 DLNA 设备投屏]
+    A[应用内浏览器打开网页并播放视频] --> B[注入脚本 + 请求拦截自动发现媒体]
+    B --> C[媒体面板：查看 / 复制 / 投屏]
+    C --> D[SSDP 搜索或手动添加 DLNA 设备]
+    D --> E[电视播放，底部控制条进度 / 快进 / 停止]
 ```
 
-> **不支持 DRM 网页：** MediaTrace 只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
+- **内置浏览器**：地址栏（网址或搜索词）、前进 / 后退 / 刷新 / 首页、进度条、JS 弹窗处理，首页内置常用视频站点入口。
+- **自动发现**：监测 M3U8、MP4、FLV、M4S、TS 分片等地址；支持 YouTube / 抖音 / B 站 DASH / 腾讯 / 优酷的轨道推断与音视频配对。
+- **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、解析状态、**投屏**、**复制地址**、**清空**。
+- **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` 或 AVTransport Control URL、记住设备、**下一集投屏**。
+- **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
 
-## 移动端移植版本（安卓 / 鸿蒙）
+> **不支持 DRM 网页**：只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
 
-> 本节及 `android/`、`harmony/` 目录是在本项目开源方法基础上的**修改版本**（非官方原始版本），仅限非商业使用，沿用文末《使用与授权声明》。
+## 下载与安装
 
-- **`android/`（安卓版）**：内置 WebView 浏览器，可在应用内打开网页地址并自动发现媒体，再通过 DLNA 投屏；纯 Java 实现、无第三方依赖。已附带编译签名的 `android/dist/MediaTrace-Android.apk`，构建与使用见 [`android/README.md`](android/README.md)。
-- **`harmony/`（鸿蒙版）**：HarmonyOS NEXT（API 12+）Stage 模型 ArkTS 工程，使用 ArkWeb 内置浏览器、UDP Socket SSDP 与 HTTP SOAP 投屏，见 [`harmony/README.md`](harmony/README.md)。
-- **方法对应**：扩展 `webRequest` → 安卓 `shouldInterceptRequest` / 鸿蒙 `onInterceptRequest`；`content.js` + `traffic-main.js` → 页面注入脚本 `inject.js`；`core/media.js`、`core/dlna.js` → 各端核心库；`native-host` 的 SSDP/DLNA → 端内原生 UDP/HTTP 实现；`popup` → 应用内媒体与设备面板。
+发布包由 GitHub Actions 在推送 `v*` 标签时自动构建并发布到 [Releases](../../releases) 页面：
 
-## 使用前准备
+| 平台 | 产物 | 说明 |
+| --- | --- | --- |
+| 安卓 | `MediaTrace-Android.apk` | 调试签名（`android/keystore/mediatrace-debug.jks`），minSdk 26 / targetSdk 34，包名 `com.mediatrace.mobile`。下载后直接安装，或 `adb install MediaTrace-Android.apk`。 |
+| 鸿蒙 | `MediaTrace-Harmony-Source-*.zip` | HarmonyOS NEXT（API 12+）ArkTS 工程源码。HarmonyOS NEXT 应用需要华为开发者签名，无法提供通用安装包：解压后用 DevEco Studio 5.0+ 打开、配置签名后运行。 |
+| 校验 | `SHA256SUMS.txt` | 以上文件的 SHA-256 校验和。 |
 
-| 你使用的浏览器 | 需要准备 |
+## 使用步骤
+
+1. 打开 App，在顶部地址栏输入视频网站地址，或点击首页站点入口，开始播放视频。
+2. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
+3. 首次投屏先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
+4. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 后，页面切集发现新地址会自动投到所选设备。
+
+## 仓库结构
+
+```text
+.
+├── android/                     # 安卓版（纯 Java，无 AndroidX / 第三方依赖）
+│   ├── app/src/main/            # 清单、Java 源码、assets（inject.js / home.html）、res 资源
+│   ├── keystore/                # 调试签名（用于 CI 与本地产出签名一致的 APK）
+│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（109 项断言）
+│   ├── tools/build_apk.sh       # 不依赖 Gradle 的 APK 构建脚本
+│   ├── tools/test_core.sh       # 运行核心库单元测试
+│   └── README.md                # 安卓端详细说明
+├── harmony/                     # 鸿蒙版（Stage 模型 ArkTS，API 12+）
+│   ├── entry/src/main/ets/      # core 核心库（MediaCore / DlnaCore / DlnaClient / MediaStore / Prefs）
+│   ├── entry/src/main/ets/pages/Index.ets   # 主页面（ArkWeb + 面板 + 投屏控制）
+│   ├── entry/src/main/resources/rawfile/    # inject.js / home.html（与安卓端保持一致）
+│   ├── tests/                   # 桌面 Node 严格类型检查 + 70 项核心行为测试
+│   └── README.md                # 鸿蒙端详细说明
+├── tests/inject_test.js         # 共用注入脚本 inject.js 的 Node 沙箱测试
+├── .github/workflows/release.yml  # CI：测试 → 打包 APK / 鸿蒙源码包 → 发布 Release
+├── .github/release-notes.md     # Release 说明模板
+└── VERSION                      # 版本号（安卓 versionName / versionCode 与产物命名唯一来源）
+```
+
+## 与上游方法的对应关系
+
+| 上游 MediaTrace | 安卓版 | 鸿蒙版 |
+| --- | --- | --- |
+| `background.js` 的 `webRequest` 监听 | `MtWebViewClient.shouldInterceptRequest` | `Web.onInterceptRequest` |
+| `src/content.js` + `src/adapters/traffic-main.js` | `assets/inject.js` | `resources/rawfile/inject.js`（`javaScriptOnDocumentStart` 注入） |
+| `src/core/media.js` | `MediaCore.java` + `MediaProbe.java` | `ets/core/MediaCore.ets` + `DlnaClient.ets` 中的探测方法 |
+| `src/core/dlna.js` | `DlnaCore.java` | `ets/core/DlnaCore.ets` |
+| `native-host`（SSDP / SOAP） | `DlnaClient.java`（`MulticastSocket` + `HttpURLConnection`） | `ets/core/DlnaClient.ets`（UDP Socket + HTTP） |
+| `background.js` 的 store / 归组 / 配对 | `MediaStore.java` | `ets/core/MediaStore.ets` |
+| `src/popup/*` | `MainActivity.java` + `res/layout/*` | `ets/pages/Index.ets` |
+
+## 本地构建与测试
+
+### 安卓
+
+环境：JDK 17+、Android SDK（`platforms;android-34`、`build-tools;35.0.0`）。
+
+```bash
+# 核心库单元测试（不需要 Android SDK）
+bash android/tools/test_core.sh          # 109 项断言
+
+# 注入脚本与双端资源一致性测试（需要 Node.js 18+）
+node tests/inject_test.js                # 12 项断言
+
+# 构建并签名 APK（不依赖 Gradle；版本号读取根目录 VERSION）
+ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
+# 产物：android/dist/MediaTrace-Android.apk
+```
+
+- 默认使用仓库内 `android/keystore/mediatrace-debug.jks`（storepass / keypass 均为 `android`，alias `mediatrace`），保证每次构建签名一致、可覆盖安装。
+- 使用自己的签名：`MT_KEYSTORE=/path/to.jks MT_KEYSTORE_PASS=xxx MT_KEY_ALIAS=xxx MT_KEY_PASS=xxx bash android/tools/build_apk.sh`。
+- 版本号：`VERSION` 文件为 `主.次.修订`，`versionName` 取该值，`versionCode` 自动按 `主*10000 + 次*100 + 修订` 计算（如 `1.0.19` → `10019`）；也可用 `VERSION_NAME` / `VERSION_CODE` 临时覆盖。
+- 也可以用 Android Studio 打开 `android/` 目录（Gradle 8.7+，AGP 8.5.2）直接运行，`app/build.gradle.kts` 同样读取 `VERSION`。
+
+### 鸿蒙
+
+```bash
+# 桌面 Node 测试（严格类型检查 + 70 项核心行为测试，首次运行会安装 typescript）
+bash harmony/tests/run_tests.sh
+```
+
+完整构建与真机运行：用 **DevEco Studio 5.0+** 打开 `harmony/` 目录，配置签名后运行 `entry` 模块，详见 [`harmony/README.md`](harmony/README.md)。（HarmonyOS NEXT 的 HAP 构建依赖 DevEco 命令行工具与华为开发者签名，GitHub Actions 不提供该 SDK，因此 CI 只做核心测试与源码打包。）
+
+## GitHub Actions 自动打包与发布
+
+工作流：[`.github/workflows/release.yml`](.github/workflows/release.yml)（名称 `Build & Release`）。
+
+| 触发 | 行为 |
 | --- | --- |
-| macOS Safari | macOS 12.3 或更高版本、Xcode |
-| iPhone / iPad Safari | iOS / iPadOS 15.4 或更高版本、Xcode |
-| macOS Chrome | Chrome；使用 DLNA 时还需要安装本地服务 |
-| macOS Microsoft Edge | Edge；使用 DLNA 时还需要安装同一个本地服务 |
-| Windows Chrome / Edge | Windows 10 1809 或更高版本（推荐 Windows 11）；普通用户使用 Setup 安装包不需要 Visual Studio 或 .NET SDK |
+| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 109 项测试、注入脚本测试、鸿蒙类型检查与 70 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
+| `push` 标签 `v*`（如 `v1.0.19`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
 
-> **Safari 安装必须签名：** macOS、iOS 和 iPadOS 版本都由宿主 App 与 Safari Extension 组成。两个 Target 必须选择同一个有效 Apple Developer Team，并成功签名后，系统才会安装和显示扩展。仅完成编译但没有有效签名时，Safari 设置中可能完全看不到 MediaTrace。
-
-## Chrome 安装
-
-### 1. 加载插件文件夹
-
-1. 在 Chrome 地址栏打开 `chrome://extensions`。
-2. 打开右上角的“开发者模式”。
-3. 点击“加载已解压的扩展程序”。
-4. 选择项目文件夹：
-
-   ```text
-   ~/Desktop/MediaTrace
-   ```
-
-5. 在 MediaTrace 卡片上点击“固定”，让图标显示在浏览器顶部。
-
-以后修改插件代码，只需回到 `chrome://extensions`，点击 MediaTrace 的“重新加载”。
-
-### Microsoft Edge 安装
-
-Edge 直接使用同一个扩展文件夹和构建产物，无需维护另一个版本：
-
-1. 在 Edge 地址栏打开 `edge://extensions`；
-2. 打开“开发人员模式”；
-3. 点击“加载解压缩的扩展”；
-4. 选择 `~/Desktop/MediaTrace`；
-5. 将 MediaTrace 固定到 Edge 工具栏。
-
-修改代码后，在 `edge://extensions` 点击“重新加载”。`npm run build:edge` 与 `npm run build:chrome` 会生成同一个兼容 Chromium 的 CRX。
-
-### 2. 安装并签名 SSDP 本地服务
-
-Chrome 扩展自身不能发送 SSDP UDP 多播。如果需要搜索电视或其他 DLNA 设备，必须在这台 Mac 上安装一次 Native Messaging Host。
-
-Chrome 在 macOS 上读取用户级 Native Messaging Host 的目录是：
-
-```text
-~/Library/Application Support/Google/Chrome/NativeMessagingHosts/
-```
-
-Microsoft Edge 对应目录是：
-
-```text
-~/Library/Application Support/Microsoft Edge/NativeMessagingHosts/
-```
-
-MediaTrace 默认生成的注册文件是：
-
-```text
-~/Library/Application Support/Google/Chrome/NativeMessagingHosts/app.mediatrace.json
-```
-
-这是 Chrome 原生服务的注册目录，不是“加载已解压的扩展程序”时选择的插件目录。文件夹插件仍应加载项目根目录 `/Users/你的用户名/Desktop/MediaTrace`。
-
-打开“终端”，依次执行：
+**发版流程：**
 
 ```bash
-cd ~/Desktop/MediaTrace
-npm run build:chrome
-./scripts/install-chrome-native-host.sh
+# 1. 修改根目录 VERSION（例如 1.0.19 → 1.0.20）
+# 2. 提交并推送
+git add -A && git commit -m "Release v1.0.20"
+git push origin main
+# 3. 打标签并推送，触发自动打包与 Release 发布
+git tag v1.0.20
+git push origin v1.0.20
 ```
 
-安装脚本会提示输入统一的 Native Host Identifier：
+工作流只需要仓库自带的 `GITHUB_TOKEN`（`permissions: contents: write`），无需额外 Secrets。若某个标签的构建失败，修复后删除远端标签并重新推送同一标签即可重新触发。
 
-```text
-Native Host Identifier [app.mediatrace]:
-```
+## 验证状态
 
-直接回车使用默认值，也可以输入自己的标识，例如 `com.example.mediatrace.nativehost`。自动化安装时可以使用：
-
-```bash
-MEDIATRACE_NATIVE_ID=com.example.mediatrace.native \
-  ./scripts/install-chrome-native-host.sh
-```
-
-脚本会把同一个值同步写入 Chrome 扩展的 `NATIVE_APP_ID`、Host JSON 的 `name` 和文件名，以及原生 App 的 `CFBundleIdentifier`。默认统一使用 `app.mediatrace`。
-
-不要填写 Safari Extension 使用的 `*.Extension` 标识；安装脚本会拒绝这种配置，避免 Chrome Host 与 Safari 扩展共用本地网络权限身份。
-
-默认使用本机 Ad-hoc 签名。如果钥匙串中安装了有效的 Apple Development 或 Developer ID Application 证书，可以指定真实签名身份：
-
-```bash
-MEDIATRACE_NATIVE_ID=com.example.mediatrace.native \
-MEDIATRACE_CODESIGN_IDENTITY="Developer ID Application: Example Name (TEAMID)" \
-  ./scripts/install-chrome-native-host.sh
-```
-
-使用 Apple 签发的身份后，`codesign` 输出应包含 Team Identifier，macOS 能更稳定地记录 Native Host 的“本地网络”权限。
-
-确认输入后，脚本会同步更新 `src/background.js` 和项目内 `native-host/Info.plist`，同时生成 Chrome 与 Edge 的 Host JSON，再执行编译与签名。安装后需要重新加载插件，并完全重启正在使用的浏览器。
-
-这两个命令会自动完成：
-
-- 生成或复用 `dist/chrome/mediatrace.pem`，保持 Chrome 扩展 ID 稳定；
-- 将 PEM 对应的公钥写入 `manifest.json`，使文件夹加载与 CRX 使用相同的扩展 ID；
-- 编译 Swift SSDP 本地服务；
-- 使用 macOS `codesign` 为本地服务签名；
-- 注册 `app.mediatrace.native` Native Messaging Host；
-- 自动把 CRX ID 和当前“文件夹加载”的扩展 ID 加入白名单。
-
-安装完成后，用 `Command + Q` 完全退出 Chrome，再重新打开。
-
-如果 Chrome 尚未把当前配置写入磁盘，也可以把工具栏页面显示的扩展 ID 明确交给安装脚本，无需修改 JSON：
-
-```bash
-MEDIATRACE_CHROME_EXTENSION_ID=你的32位扩展ID \
-  ./scripts/install-chrome-native-host.sh
-```
-
-可以检查 Chrome 是否已经找到注册文件：
-
-```bash
-ls -la "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/"
-cat "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/app.mediatrace.json"
-```
-
-可以用下面的命令检查签名：
-
-```bash
-codesign --verify --deep --strict --verbose=2 \
-  "$HOME/Library/Application Support/MediaTrace/MediaTrace Native Host.app"
-```
-
-没有错误输出就表示签名验证成功。
-
-> `mediatrace.pem` 是私钥，请勿发送给别人、上传到公开仓库或删除。删除它后重新打包会改变扩展 ID，需要重新安装 Native Host。
-
-### Windows Chrome / Edge 安装
-
-#### 普通用户：使用一键安装包（推荐）
-
-从项目 Releases 下载与电脑架构对应的安装程序：
-
-- 大多数 Intel / AMD 电脑：`MediaTrace-Setup-版本-x64.exe`；
-- Windows on Arm 电脑：`MediaTrace-Setup-版本-arm64.exe`。
-
-双击安装程序后，它会自动完成：
-
-- 安装预编译、自包含的 Windows Native Host；
-- 生成稳定扩展 ID；
-- 注册本机已经安装的 Chrome 和 Microsoft Edge；
-- 部署扩展文件并打开浏览器扩展管理页；
-- 打开需要加载的 `Extension` 文件夹。
-
-普通用户**不需要安装 Visual Studio、Visual Studio Build Tools、.NET SDK 或 Node.js**。
-
-由于 Chrome/Edge 的安全策略，未上架浏览器商店的扩展不能被第三方 EXE 静默启用。安装结束后只需完成一次浏览器操作：
-
-1. 在自动打开的扩展管理页开启“开发者模式”；
-2. 点击“加载已解压的扩展程序”；
-3. 选择安装程序已经打开的 `Extension` 文件夹；
-4. 完全退出并重新打开浏览器。
-
-若 Windows 防火墙询问网络访问，请允许专用网络，否则可能收不到 SSDP/DLNA 设备响应。
-
-#### Windows 编译环境与最低版本
-
-以下工具只供**项目维护者自行制作 Setup 安装包**使用，普通用户不需要：
-
-- 最低系统：Windows 10 版本 1809（64 位）或 Windows 11；
-- 最低 PowerShell：Windows PowerShell 5.1；
-- 必需编译环境：[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) 8.0.100 或更高版本，注意必须安装 **SDK**，仅安装 `.NET Runtime` 不够；
-- Visual Studio **不是必需项**：安装脚本直接使用 `dotnet publish` 编译 Native Host；
-- 如果希望在 Visual Studio 中打开和编译项目，最低使用 **Visual Studio 2022 17.8**，并安装“.NET 桌面开发”工作负载或单独安装 .NET 8 SDK；
-- Visual Studio Build Tools 也不是运行安装脚本的必要条件。若已经安装 Build Tools，仍需确保命令行能够执行 `dotnet --version` 并显示 `8.0.100` 或更高版本。
-- 制作 `MediaTrace-Setup.exe` 还需要 Node.js 18+ 与 Inno Setup 6.3+。
-
-维护者生成安装包：
-
-```powershell
-.\scripts\build-windows-installer.ps1 -Architecture x64
-.\scripts\build-windows-installer.ps1 -Architecture arm64
-```
-
-生成结果位于 `dist\windows\`。也可以在 GitHub Actions 中手动运行 **Build Windows Installers**，或推送 `v*` 标签自动生成两个架构的安装包。
-
-在 PowerShell 中确认环境：
-
-```powershell
-dotnet --version
-$PSVersionTable.PSVersion
-```
-
-如果 `dotnet` 命令不存在，或者只安装了 Runtime，请先安装 x64 或 Arm64 架构对应的 .NET 8 SDK，然后重新打开 PowerShell。
-
-1. 仅使用媒体检测和复制地址时，直接在 `chrome://extensions` 或 `edge://extensions` 加载项目根目录即可；
-2. 如需 DLNA 搜索、投屏、进度同步和快进同步，先安装上述 .NET 8 SDK；
-3. 在项目目录打开 PowerShell，执行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install-windows-native-host.ps1
-```
-
-脚本会自动完成：
-
-- 检测本机已安装的 Chrome 和 Edge，只为实际存在的浏览器写入 Native Messaging 注册；
-- 根据系统架构生成 `win-x64` 或 `win-arm64` 单文件 Native Host；
-- 生成或复用 `%LOCALAPPDATA%\MediaTrace\mediatrace.pem`，自动把固定公钥写入 `manifest.json`；
-- 扫描 Chrome 与 Edge 各个 Profile 中加载的 MediaTrace 扩展 ID；
-- 生成 `%LOCALAPPDATA%\MediaTrace\NativeHost\app.mediatrace.json`；
-- 如果安装了 Chrome，注册 `HKCU\Software\Google\Chrome\NativeMessagingHosts`；
-- 如果安装了 Edge，注册 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts`。
-
-脚本不依赖浏览器必须先写入扩展 ID；即使扫描不到，也会根据本地身份密钥自动生成固定 ID。如果希望同时保留某个旧 ID，也可以明确传入：
-
-```powershell
-.\scripts\install-windows-native-host.ps1 -ExtensionId abcdefghijklmnopabcdefghijklmnop
-```
-
-首次执行脚本后，`manifest.json` 会获得固定公钥。如果 MediaTrace 此前已经加载，请在扩展管理页面删除旧版本，再重新“加载解压缩的扩展”，确保浏览器采用脚本输出的固定 ID。然后完全退出并重新打开 Chrome/Edge。Windows 防火墙首次询问时允许当前专用网络访问，否则可能无法收到 SSDP 设备响应。卸载命令：
-
-```powershell
-.\scripts\uninstall-windows-native-host.ps1
-```
-
-该脚本会停止残留的 Native Host进程，清除 Chrome/Edge 中所有指向 MediaTrace目录的旧注册项（包括以前使用过的自定义 Host ID），并删除 `%LOCALAPPDATA%\MediaTrace\NativeHost`。默认保留 `mediatrace.pem`，因此重新安装时扩展ID不会改变。
-
-确定永久停用并同时删除身份私钥时执行：
-
-```powershell
-.\scripts\uninstall-windows-native-host.ps1 -RemoveIdentity
-```
-
-使用 `MediaTrace-Setup.exe` 安装的版本，应优先通过“Windows 设置 → 应用 → MediaTrace → 卸载”，由 Setup卸载程序清理完整安装目录。
-
-Setup卸载程序会删除安装目录、Native Host、Chrome/Edge Native Messaging注册、清单和 `mediatrace.pem` 身份密钥。浏览器不允许第三方卸载程序直接修改扩展配置，因此卸载后仍需在 `chrome://extensions` 或 `edge://extensions` 中手动移除 MediaTrace扩展卡片。
-
-Windows 版本支持 SSDP、DLNA 投屏、自定义请求头、电视进度读取和 `REL_TIME` 快进。AirPlay `.local` 地址发现仅在 Apple 平台提供。
-
-## Safari 安装
-
-### 配置自己的 Apple 签名
-
-公开仓库不保存作者的 Team ID 或个人 Bundle Identifier。首次构建前运行：
-
-```bash
-./scripts/configure-apple-signing.sh
-```
-
-依次输入自己的 Base Bundle Identifier 和 Apple Developer Team ID。脚本会自动配置 iOS/macOS 的 App 与 Extension，共 8 个 Debug/Release 构建配置。两个平台的主体统一使用 Base ID，两个平台的扩展统一使用 `Base ID.Extension`。
-
-也可以无交互执行：
-
-```bash
-MEDIATRACE_APPLE_BASE_ID=com.example.mediatrace \
-MEDIATRACE_APPLE_TEAM_ID=YOURTEAMID \
-  ./scripts/configure-apple-signing.sh
-```
-
-准备上传公开仓库前，可以运行：
-
-```bash
-./scripts/sanitize-public-project.sh
-```
-
-该脚本会清除 Apple Team ID、个人 Bundle Identifier、Chrome PEM/CRX、Xcode 用户数据，并恢复公开项目的通用标识。删除 PEM 后 Chrome 扩展 ID 会改变，请先自行私下备份需要长期复用的密钥。
-
-### 1. 生成 Safari 工程资源
-
-```bash
-cd ~/Desktop/MediaTrace
-./scripts/build-safari.sh
-```
-
-### 2. 在 Xcode 中运行
-
-1. 打开：
-
-   ```text
-   safari-project/MediaTrace/MediaTrace.xcodeproj
-   ```
-
-2. 在 Xcode 的 Signing & Capabilities 中选择自己的 Team。
-3. Mac 选择 `MediaTrace (macOS)`；iPhone/iPad 选择 `MediaTrace (iOS)`。
-4. 点击运行按钮安装 MediaTrace。
-
-请分别检查当前平台的宿主 App 和 Extension Target：两者必须使用同一个 Team，并且 Signing 状态不能有红色错误。macOS 与 iOS 是独立 Target，需要分别完成签名设置；其中一个平台的签名不能代替另一个平台。
-
-### 3. 在 Safari 中启用
-
-macOS：
-
-1. 打开 Safari → 设置 → 扩展。
-2. 勾选 MediaTrace。
-3. 将网站访问权限设置为“所有网站”。
-
-iPhone / iPad：
-
-1. 打开系统设置 → Safari → 扩展 → MediaTrace。
-2. 开启“允许扩展”。
-3. 将网站权限设置为“允许”。
-4. 使用 DLNA 时，在系统“本地网络”设置中允许 MediaTrace。
-
-## 开始使用
-
-1. 打开视频网站并开始播放。
-2. 点击浏览器顶部的 MediaTrace 图标。
-3. 打开“自动检测”。
-4. 刷新网页并继续播放。
-5. 在媒体列表中选择操作：
-
-   - “复制地址”：复制 M3U8、MP4、FLV 或其他媒体地址；
-   - “投屏”：把当前媒体发送给已选择的 DLNA 设备；
-   - “清空”：清除当前网页已经发现的媒体。
-
-插件图标右上角的数字，就是当前页面发现的媒体数量。
-
-## DLNA 投屏
-
-### 使用 AirPlay 广播查找稳定地址
-
-AirPlay 仅作为手动添加 DLNA 设备时的地址查找助手。在“手动添加设备”中点击“从 AirPlay 查找 `.local` 地址”，选择同一台接收设备后，MediaTrace 会按 `http://设备.local:9030/description.xml` 填入 DLNA 地址。已有地址会保留原端口，没有端口时自动补上 `9030`。
-
-设备 IPv4 变化后，Apple 系统仍可通过 `.local` 主机名重新解析；实际投屏继续使用兼容性更好的 DLNA AVTransport 协议。
-
-### 自动搜索设备
-
-> **签名与 SSDP 权限说明：** 自动发现 DLNA 设备需要发送 SSDP UDP 多播，不同平台的要求并不相同。
-
-| 平台 | 自动搜索 DLNA 的要求 |
-| --- | --- |
-| iOS / iPadOS Safari | App 与 Extension 必须有效签名；还需要向 Apple 申请并获批 `Multicast Networking` 能力，App ID 和 Provisioning Profile 必须实际包含对应 entitlement；同时允许“本地网络”权限。 |
-| macOS Safari | App 与 Extension 必须使用同一个有效 Team 正确签名；macOS 不要求 iOS 的受限 Multicast entitlement，但仍需允许“本地网络”访问。 |
-| macOS Chrome / Edge | Swift Native Host 必须完成编译、签名和 Native Messaging 注册；扩展 ID 必须在白名单中，并且当前浏览器需要获得“本地网络”权限。 |
-
-仅在 Xcode 工程中写入 entitlement 不代表 iOS 已获得权限。没有 Apple 批准、签名不匹配或 Provisioning Profile 不包含能力时，SSDP 可能返回 `errno 65`、网络不可达或搜索不到设备。
-
-1. 打开插件的“投屏设备”页面。
-2. 点击“刷新搜索”。
-3. 点击搜索结果中的电视或播放器，将它设为当前设备。
-4. 回到媒体列表，点击“投屏”。
-
-Chrome 首次搜索前必须完成上面的“SSDP 本地服务”安装。Safari 会使用 App 内置的原生 SSDP 服务。
-
-对于普通安装和未申请 Apple 多播权限的用户，建议直接使用下面的“手动添加设备”。手动填写设备的 `description.xml` 或 AVTransport Control URL 不依赖 SSDP 多播搜索，通常更稳定。
-
-### 手动添加设备
-
-如果自动搜索不到设备，可以填写设备描述地址，例如：
-
-```text
-设备名称：客厅电视
-设备地址：http://192.168.0.112:9030/description.xml
-```
-
-MediaTrace 会读取 XML，并自动找到真正的 AVTransport Control URL。也可以直接填写已经知道的 Control URL。
-
-添加成功后，设备会立即显示在当前列表中。
-
-### 下一集自动投屏
-
-选中一个设备后打开“下一集投屏”。网页切换到下一集并发现新媒体时，MediaTrace 会继续投屏到当前设备。
+- 安卓：核心库 109 项 JVM 断言、注入脚本 12 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
+- 鸿蒙：5 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，70 项行为测试通过；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
+- 详见 [`android/README.md`](android/README.md) 与 [`harmony/README.md`](harmony/README.md) 的“验证状态”与“已知限制”。
 
 ## 常见问题
 
-### Chrome 提示 Native Messaging Host 被禁止
-
-重新执行：
-
-```bash
-./scripts/install-chrome-native-host.sh
-```
-
-然后完全退出并重新打开 Chrome。脚本会重新识别文件夹加载的扩展 ID。
-
 ### 搜索不到 DLNA 设备
 
-- 确认电脑、手机和电视连接同一个 Wi-Fi；
-- 关闭路由器的 AP 隔离或访客网络隔离；
-- 确认 MediaTrace 已获得“本地网络”权限；
-- Chrome 用户确认 Native Host 已安装；
-- 仍然搜索不到时，可以手动输入设备的 `description.xml`。
-
-iPhone/iPad 如果提示“SSDP 多播网络不可达（en0）”，请确认开发者后台和实际 Provisioning Profile 都包含 `Multicast Networking` entitlement，仅在工程文件中写入 entitlement 不足以获得 iOS 多播权限。修改签名配置后需要从设备删除旧 App，再重新安装并允许“本地网络”。
-
-### iOS、macOS 与 Chrome 的签名区别
-
-- **iOS / iPadOS：** 除有效 Apple 签名外，SSDP 多播还依赖 Apple 批准的 `Multicast Networking` 能力。普通免费签名或未获批的 Provisioning Profile 通常无法完成自动搜索。
-- **macOS Safari：** 不需要申请 iOS 的 Multicast entitlement；宿主 App 与 Safari Extension 正确签名并获得“本地网络”权限后即可使用 SSDP。
-- **macOS Chrome：** Chrome 不执行 Swift 源码，而是启动已编译、已签名并注册的 Native Host。Host JSON 名称、扩展中的 `NATIVE_APP_ID`、Bundle Identifier 和白名单必须按照安装脚本保持一致。
-- **推荐方案：** 如果没有 iOS 多播审批、签名不稳定或系统未授予本地网络权限，使用“手动添加设备”最可靠，也不依赖 SSDP 广播。
+- 确认手机 / 平板和电视连接同一个 Wi-Fi，关闭路由器的 AP 隔离或访客网络隔离；
+- 部分设备或系统版本会限制局域网组播，可改用 **手动添加设备** 填写 `description.xml` 或 Control URL；
+- 投屏由电视直接访问媒体地址：部分站点校验 Referer / User-Agent / Cookie 等请求头，电视不支持自定义请求头时可能无法播放，可尝试在 App 内播放或复制地址到其他播放器。
 
 ### 没有发现视频
 
-- 确认“自动检测”已经打开；
-- 打开开关后刷新网页并重新播放；
-- 确认扩展拥有当前网站或“所有网站”的访问权限；
-- **DRM 加密网页不支持；** Blob/MSE、需要加密授权或使用短时效签名的媒体也可能无法识别、复制或投屏；
+- 确认“自动检测”已打开；打开后刷新网页并重新播放；
+- **DRM 加密网页不支持**；Blob/MSE、需要加密授权或使用短时效签名的媒体也可能无法识别、复制或投屏；
+- 移动 UA 下部分站点会返回移动版页面，可通过站点菜单切换桌面版。
+
+### 安卓与鸿蒙的差异
+
+- 安卓端通过 `shouldInterceptRequest` 读取请求头；鸿蒙端未读取请求头，播放用请求头由页面地址默认 Referer / Origin、WebView UA 与 Cookie 构造，对请求头校验严格的站点可能无法投屏。
+- 两端均未实现上游 iOS 专用的 AirPlay `.local` 地址查找。
 
 ## 使用与授权声明
 
@@ -459,4 +182,4 @@ MediaTrace 是一个**免费、仅限非商业用途**的源代码项目。在�
 
 ---
 
-<p align="center">MediaTrace 永久免费 · 允许非商业修改与转载 · 禁止商业使用及 AI 数据训练</p>
+<p align="center">原项目 MediaTrace © Su Plus（<a href="https://github.com/suaptv/MediaTrace">suaptv/MediaTrace</a>） · 本仓库为移动端修改版本 · 永久免费 · 允许非商业修改与转载 · 禁止商业使用及 AI 数据训练</p>

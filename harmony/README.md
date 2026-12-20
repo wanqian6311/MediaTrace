@@ -1,6 +1,6 @@
 # MediaTrace 鸿蒙版（非官方移植）
 
-> 本目录是基于 [MediaTrace](../../README.md) 开源方法的**修改版本**，不是官方原始版本，仅限非商业使用，不得用于人工智能或机器学习数据训练。原项目名称、来源与《使用与授权声明》见仓库根目录 `README.md`。
+> 本目录是基于 [MediaTrace](https://github.com/suaptv/MediaTrace)（原作者：Su Plus）开源方法的**修改版本**，不是官方原始版本，仅限非商业使用，不得用于人工智能或机器学习数据训练。原项目名称、来源与《使用与授权声明》见仓库根目录 [`README.md`](../README.md)。
 
 面向 HarmonyOS NEXT（API 12 / 5.0.0 及以上）的 Stage 模型 ArkTS 工程：在应用内用 ArkWeb 打开网页，自动发现 M3U8 / MP4 / FLV / M4S / 分片流地址，并投屏到局域网 DLNA 设备。
 
@@ -49,6 +49,13 @@ harmony/
             ├── base/media/app_icon.png、start_icon.png
             ├── base/profile/main_pages.json
             └── rawfile/inject.js、home.html
+└── tests/                                   # 桌面 Node 测试（不参与 HAP 构建）
+    ├── run_tests.sh                         # 严格类型检查 + 编译 + 行为测试
+    ├── core_tests.js                        # 70 项核心行为断言
+    ├── stubs.d.ts                           # @kit.* 最小类型签名
+    ├── shims/kit-arkts.js                   # Node 端模拟 @kit.ArkTS 的 url / util
+    ├── tsconfig.check.json / tsconfig.build.json
+    └── package.json                         # 仅依赖 typescript
 ```
 
 ## 构建与运行（DevEco Studio）
@@ -67,6 +74,18 @@ harmony/
 
 权限说明：`ohos.permission.INTERNET` 与 `ohos.permission.GET_NETWORK_INFO` 均为安装时授予的普通权限，无需运行时弹窗。若个别设备/系统版本限制局域网组播导致自动搜索不到设备，请在设备面板使用 **手动添加设备**。
 
+## 桌面测试（无需 DevEco Studio）
+
+```bash
+bash harmony/tests/run_tests.sh
+```
+
+脚本会把 `entry/src/main/ets/core/*.ets` 复制为 `.ts`，用 TypeScript 严格模式检查全部 5 个核心模块，再把 `MediaCore` / `DlnaCore` / `MediaStore` 编译为 CommonJS 并运行 `core_tests.js`（70 项断言）。首次运行会在 `harmony/tests/` 下安装 `typescript` 开发依赖（需 Node.js 18+ 与 npm）。
+
+## 发布包说明
+
+仓库 Releases 中的 `MediaTrace-Harmony-Source-<tag>.zip` 由 GitHub Actions 自动打包（即本目录源码，排除测试依赖与构建产物）。HAP 需要华为开发者签名，请在 DevEco Studio 中打开源码自行签名构建；GitHub Actions 不包含 HarmonyOS SDK，只运行上述桌面测试与源码打包。
+
 ## 使用步骤
 
 1. 打开 App，在地址栏输入视频网站地址或点击首页站点，播放视频。
@@ -76,8 +95,8 @@ harmony/
 
 ## 验证状态
 
-- `MediaCore.ets`、`DlnaCore.ets`、`MediaStore.ets` 已通过 TypeScript 严格模式类型检查；并用 Node 模拟 `@kit.ArkTS` 的 `url`/`util` 运行了 70 项行为测试（分类、轨道推断、腾讯/优酷分组、M3U8/FLV/MP4 解析、设备描述解析、DIDL/SOAP、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对等），全部通过。
-- `Index.ets` 的非 UI 逻辑段已通过类型检查；`inject.js` 与安卓版共用，已在 Node 沙箱验证。
+- `MediaCore.ets`、`DlnaCore.ets`、`MediaStore.ets`、`DlnaClient.ets`、`Prefs.ets` 已通过 TypeScript 严格模式类型检查；并用 Node 模拟 `@kit.ArkTS` 的 `url`/`util` 运行了 70 项行为测试（分类、轨道推断、腾讯/优酷分组、M3U8/FLV/MP4 解析、设备描述解析、DIDL/SOAP、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对等），全部通过（`bash harmony/tests/run_tests.sh`，GitHub Actions 的 harmony 任务同样执行）。
+- `Index.ets` 的非 UI 逻辑段已通过类型检查；`inject.js` 与安卓版共用，已在 `tests/inject_test.js` 中验证并校验双端文件一致。
 - **本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机/模拟器运行**。首次在 DevEco 中打开时如遇 API 版本差异，请按报错提示微调（重点关注：`javaScriptOnDocumentStart` 需 API 11+、`WebCookieManager.fetchCookieSync` 需 API 12、`UDPSocket.setExtraOptions` 的选项字段随 SDK 版本可能略有差异，相关调用均已包裹 try/catch）。
 
 ## 已知限制
