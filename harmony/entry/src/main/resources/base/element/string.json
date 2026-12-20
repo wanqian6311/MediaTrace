@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "MediaTrace"
+    },
+    {
+      "name": "module_desc",
+      "value": "MediaTrace 内置浏览器与 DLNA 投屏"
+    },
+    {
+      "name": "ability_desc",
+      "value": "在应用内打开网页，发现媒体地址并投屏到 DLNA 设备"
+    }
+  ]
+}

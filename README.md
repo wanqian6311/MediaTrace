@@ -29,6 +29,14 @@ flowchart LR
 
 > **不支持 DRM 网页：** MediaTrace 只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
 
+## 移动端移植版本（安卓 / 鸿蒙）
+
+> 本节及 `android/`、`harmony/` 目录是在本项目开源方法基础上的**修改版本**（非官方原始版本），仅限非商业使用，沿用文末《使用与授权声明》。
+
+- **`android/`（安卓版）**：内置 WebView 浏览器，可在应用内打开网页地址并自动发现媒体，再通过 DLNA 投屏；纯 Java 实现、无第三方依赖。已附带编译签名的 `android/dist/MediaTrace-Android.apk`，构建与使用见 [`android/README.md`](android/README.md)。
+- **`harmony/`（鸿蒙版）**：HarmonyOS NEXT（API 12+）Stage 模型 ArkTS 工程，使用 ArkWeb 内置浏览器、UDP Socket SSDP 与 HTTP SOAP 投屏，见 [`harmony/README.md`](harmony/README.md)。
+- **方法对应**：扩展 `webRequest` → 安卓 `shouldInterceptRequest` / 鸿蒙 `onInterceptRequest`；`content.js` + `traffic-main.js` → 页面注入脚本 `inject.js`；`core/media.js`、`core/dlna.js` → 各端核心库；`native-host` 的 SSDP/DLNA → 端内原生 UDP/HTTP 实现；`popup` → 应用内媒体与设备面板。
+
 ## 使用前准备
 
 | 你使用的浏览器 | 需要准备 |

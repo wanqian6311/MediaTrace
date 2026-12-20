@@ -1,0 +1,88 @@
+# MediaTrace 鸿蒙版（非官方移植）
+
+> 本目录是基于 [MediaTrace](../../README.md) 开源方法的**修改版本**，不是官方原始版本，仅限非商业使用，不得用于人工智能或机器学习数据训练。原项目名称、来源与《使用与授权声明》见仓库根目录 `README.md`。
+
+面向 HarmonyOS NEXT（API 12 / 5.0.0 及以上）的 Stage 模型 ArkTS 工程：在应用内用 ArkWeb 打开网页，自动发现 M3U8 / MP4 / FLV / M4S / 分片流地址，并投屏到局域网 DLNA 设备。
+
+## 功能
+
+- **内置浏览器**：地址栏（网址或搜索词）、前进 / 后退 / 刷新 / 首页、进度条、首页常用站点入口。
+- **自动检测**：开关持久化；监测 M3U8、MP4、FLV、M4S、TS 分片等地址。
+- **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、域名、地址、状态、**投屏**、**复制地址**、**清空**。
+- **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` / AVTransport Control URL、选择 / 记住设备、删除、**下一集投屏**。
+- **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
+
+## 与上游方法的对应关系
+
+| 上游 MediaTrace | 鸿蒙版实现 |
+| --- | --- |
+| `background.js` 中 `webRequest` 监听 | `Index.ets` 中 `Web.onInterceptRequest` 捕获请求并分类 |
+| `src/content.js` + `src/adapters/traffic-main.js` | `resources/rawfile/inject.js`，通过 `javaScriptOnDocumentStart` 在文档开始注入（fetch/XHR 钩子、PerformanceObserver、DOM 扫描、History、B 站 DASH） |
+| `src/core/media.js` | `ets/core/MediaCore.ets`（`@kit.ArkTS` 的 `url.URL` 解析地址；M3U8/FLV/MP4 解析与上游算法一致） |
+| `src/core/dlna.js` | `ets/core/DlnaCore.ets` |
+| `native-host/Program.cs` | `ets/core/DlnaClient.ets`（`@kit.NetworkKit` 的 UDP Socket 发送 M-SEARCH、HTTP 模块发送 SOAP 与 Range 请求） |
+| `background.js` 的 store / 归组 / 配对 / 抑制 | `ets/core/MediaStore.ets` |
+| `src/popup/*` | `ets/pages/Index.ets`（媒体面板、设备面板、投屏控制条） |
+| 扩展 `storage.local` | `ets/core/Prefs.ets`（`@kit.ArkData` preferences） |
+
+## 目录结构
+
+```text
+harmony/
+├── AppScope/app.json5                       # 包名 com.mediatrace.mobile、应用图标与名称
+├── build-profile.json5                      # compatibleSdkVersion 5.0.0(12)
+├── hvigorfile.ts / oh-package.json5 / hvigor/hvigor-config.json5
+└── entry/
+    ├── build-profile.json5 / hvigorfile.ts / oh-package.json5
+    └── src/main/
+        ├── module.json5                     # 权限：INTERNET、GET_NETWORK_INFO
+        ├── ets/entryability/EntryAbility.ets
+        ├── ets/pages/Index.ets              # 主页面（ArkWeb + 面板 + 投屏控制）
+        ├── ets/core/MediaCore.ets
+        ├── ets/core/MediaProbe 相关方法位于 DlnaClient.ets（getM3u8Info / getMp4Duration / getFlvInfo）
+        ├── ets/core/DlnaCore.ets
+        ├── ets/core/DlnaClient.ets
+        ├── ets/core/MediaStore.ets
+        ├── ets/core/Prefs.ets
+        └── resources/
+            ├── base/element/*.json
+            ├── base/media/app_icon.png、start_icon.png
+            ├── base/profile/main_pages.json
+            └── rawfile/inject.js、home.html
+```
+
+## 构建与运行（DevEco Studio）
+
+1. 安装 **DevEco Studio 5.0 或更高版本**（HarmonyOS NEXT，API 12+ SDK）。
+2. `File → Open` 打开 `harmony/` 目录，等待 `ohpm` 与 hvigor 同步（工程无第三方依赖）。
+3. 配置签名：`File → Project Structure → Signing Configs`，登录华为开发者账号后勾选 **Automatically generate signature**（真机运行必须签名；模拟器也需按 IDE 提示完成签名）。
+4. 连接真机（开启开发者模式与 USB 调试）或启动模拟器，点击 Run 运行 `entry` 模块。
+5. 命令行构建（可选，需本机已安装 DevEco 命令行工具与签名配置）：
+
+   ```bash
+   cd harmony
+   hvigorw assembleHap --mode module -p product=default -p buildMode=debug
+   # 产物：entry/build/default/outputs/default/entry-default-signed.hap
+   ```
+
+权限说明：`ohos.permission.INTERNET` 与 `ohos.permission.GET_NETWORK_INFO` 均为安装时授予的普通权限，无需运行时弹窗。若个别设备/系统版本限制局域网组播导致自动搜索不到设备，请在设备面板使用 **手动添加设备**。
+
+## 使用步骤
+
+1. 打开 App，在地址栏输入视频网站地址或点击首页站点，播放视频。
+2. 点击底部 **媒体 (n)**，在列表中点击 **投屏** 或 **复制地址**。
+3. 底部 **设备** → **刷新搜索** 查找局域网 DLNA 设备（同一 Wi-Fi）；搜不到时展开 **手动添加设备** 填写 `description.xml` 或 Control URL。
+4. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 可自动续投。
+
+## 验证状态
+
+- `MediaCore.ets`、`DlnaCore.ets`、`MediaStore.ets` 已通过 TypeScript 严格模式类型检查；并用 Node 模拟 `@kit.ArkTS` 的 `url`/`util` 运行了 70 项行为测试（分类、轨道推断、腾讯/优酷分组、M3U8/FLV/MP4 解析、设备描述解析、DIDL/SOAP、分片归组、清空抑制、M4S 延迟归类、B 站音视频配对等），全部通过。
+- `Index.ets` 的非 UI 逻辑段已通过类型检查；`inject.js` 与安卓版共用，已在 Node 沙箱验证。
+- **本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机/模拟器运行**。首次在 DevEco 中打开时如遇 API 版本差异，请按报错提示微调（重点关注：`javaScriptOnDocumentStart` 需 API 11+、`WebCookieManager.fetchCookieSync` 需 API 12、`UDPSocket.setExtraOptions` 的选项字段随 SDK 版本可能略有差异，相关调用均已包裹 try/catch）。
+
+## 已知限制
+
+- 不支持 DRM 视频，不绕过登录、付费或访问控制；Blob/MSE、短时效签名地址可能无法复制或投屏。
+- 鸿蒙端未从 `onInterceptRequest` 读取请求头，播放用请求头由页面地址默认 Referer/Origin、WebView UA 与 Cookie（`fetchCookieSync`）构造；对请求头校验严格的站点可能无法投屏。
+- 电视直接访问媒体地址：自定义请求头通过 DIDL-Lite 的 `mt:HttpHeaders` 传递，兼容性取决于电视；B 站 DASH 的 `m4s + CurrentAudioURI` 仅部分设备支持。
+- 未实现上游 iOS 专用的 AirPlay `.local` 地址查找。

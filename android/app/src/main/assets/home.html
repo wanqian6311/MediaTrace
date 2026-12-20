@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>MediaTrace</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; padding: 22px 18px 36px; background: #F5F5F7; color: #111; font-family: -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif; }
+  .hero { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .logo { width: 46px; height: 46px; border-radius: 12px; background: linear-gradient(135deg, #007AFF, #5856D6); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; letter-spacing: .5px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
+  .sub { color: #6B6B70; font-size: 13px; margin: 4px 0 18px; line-height: 1.6; }
+  .card { background: #fff; border-radius: 16px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .card h2 { font-size: 14px; margin: 0 0 10px; }
+  .steps { margin: 0; padding-left: 20px; color: #3A3A3C; font-size: 13px; line-height: 1.9; }
+  .sites { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .site { display: block; text-decoration: none; color: #111; background: #F2F2F7; border-radius: 12px; padding: 12px; font-size: 14px; font-weight: 600; }
+  .site small { display: block; margin-top: 4px; font-weight: 400; color: #6B6B70; font-size: 11px; }
+  .site:active { background: #E5E5EA; }
+  .tip { font-size: 12px; color: #6B6B70; line-height: 1.7; margin: 0; }
+  .warn { background: #FFF4E5; color: #8A5300; border-radius: 12px; padding: 12px; font-size: 12px; line-height: 1.7; }
+  .foot { margin-top: 18px; text-align: center; color: #9A9AA0; font-size: 11px; line-height: 1.7; }
+</style>
+</head>
+<body>
+  <div class="hero">
+    <div class="logo">MT</div>
+    <h1>MediaTrace</h1>
+  </div>
+  <p class="sub">在应用内打开视频网页并开始播放，自动发现 M3U8 / MP4 / FLV / M4S 地址，再投屏到局域网 DLNA 设备（电视、投影、播放器）。</p>
+
+  <div class="card">
+    <h2>使用步骤</h2>
+    <ol class="steps">
+      <li>在顶部地址栏输入网址，或点击下方站点。</li>
+      <li>播放视频，底部“媒体”数字会显示已发现数量。</li>
+      <li>打开“媒体”，点击某个地址右侧的“投屏”。</li>
+      <li>没有设备时，在“设备”页点击“刷新搜索”或手动添加。</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>常用视频网站</h2>
+    <div class="sites">
+      <a class="site" href="https://www.bilibili.com/">哔哩哔哩<small>www.bilibili.com</small></a>
+      <a class="site" href="https://v.qq.com/">腾讯视频<small>v.qq.com</small></a>
+      <a class="site" href="https://www.mgtv.com/">芒果 TV<small>www.mgtv.com</small></a>
+      <a class="site" href="https://www.youku.com/">优酷<small>www.youku.com</small></a>
+      <a class="site" href="https://www.douyin.com/">抖音<small>www.douyin.com</small></a>
+      <a class="site" href="https://m.youtube.com/">YouTube<small>m.youtube.com</small></a>
+    </div>
+  </div>
+
+  <div class="card warn">
+    不支持受 DRM 保护的视频，也不会绕过登录、付费或网站访问控制。投屏时由电视直接访问媒体地址，部分网站需要登录或校验请求头，可能无法在电视上播放。
+  </div>
+
+  <p class="foot">基于 MediaTrace 开源方法移植的移动端版本 · 仅限非商业使用<br>非官方原始版本</p>
+</body>
+</html>

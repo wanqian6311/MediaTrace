@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "description": "MediaTrace HarmonyOS client (non-official port of MediaTrace)",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}

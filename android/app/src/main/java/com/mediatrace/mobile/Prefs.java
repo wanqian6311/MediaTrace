@@ -1,0 +1,103 @@
+package com.mediatrace.mobile;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** 设置与设备列表的本地持久化（对应扩展 storage.local 中的 dlna* 设置）。 */
+public class Prefs {
+    private final SharedPreferences sp;
+
+    public Prefs(Context context) {
+        sp = context.getApplicationContext().getSharedPreferences("mediatrace", Context.MODE_PRIVATE);
+    }
+
+    public boolean isDetectionEnabled() { return sp.getBoolean("detectionEnabled", true); }
+
+    public void setDetectionEnabled(boolean value) {
+        sp.edit().putBoolean("detectionEnabled", value).apply();
+    }
+
+    public List<DlnaDevice> getDevices() {
+        List<DlnaDevice> devices = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(sp.getString("dlnaDevices", "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                DlnaDevice device = new DlnaDevice();
+                device.id = o.optString("id", "");
+                device.name = o.optString("name", "DLNA 设备");
+                device.location = o.optString("location", "");
+                device.controlURL = o.optString("controlURL", "");
+                device.host = o.optString("host", "");
+                device.manual = o.optBoolean("manual", false);
+                if (!device.id.isEmpty() && !device.controlURL.isEmpty()) devices.add(device);
+            }
+        } catch (Exception ignored) { /* 损坏的缓存按空列表处理 */ }
+        return devices;
+    }
+
+    public void saveDevices(List<DlnaDevice> devices) {
+        JSONArray array = new JSONArray();
+        Set<String> seen = new LinkedHashSet<>();
+        for (DlnaDevice device : devices) {
+            if (device == null || device.id == null || device.id.isEmpty()) continue;
+            if (device.controlURL == null || device.controlURL.isEmpty()) continue;
+            if (!seen.add(device.id)) continue;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", device.id);
+                o.put("name", device.name == null ? "DLNA 设备" : device.name);
+                o.put("location", device.location == null ? "" : device.location);
+                o.put("controlURL", device.controlURL);
+                o.put("host", device.host == null ? "" : device.host);
+                o.put("manual", device.manual);
+                array.put(o);
+            } catch (Exception ignored) { /* JSON 异常不会发生 */ }
+        }
+        sp.edit().putString("dlnaDevices", array.toString()).apply();
+    }
+
+    public String getSelectedDeviceId() {
+        String id = sp.getString("dlnaSelectedDeviceId", null);
+        return id == null || id.isEmpty() ? null : id;
+    }
+
+    public void setSelectedDeviceId(String id) {
+        sp.edit().putString("dlnaSelectedDeviceId", id == null ? "" : id).apply();
+    }
+
+    public boolean isRememberDevice() { return sp.getBoolean("dlnaRememberDevice", true); }
+
+    public void setRememberDevice(boolean value) { sp.edit().putBoolean("dlnaRememberDevice", value).apply(); }
+
+    public boolean isAutoCastNext() { return sp.getBoolean("dlnaAutoCastNext", false); }
+
+    public void setAutoCastNext(boolean value) { sp.edit().putBoolean("dlnaAutoCastNext", value).apply(); }
+
+    public Set<String> getConnectedDeviceIds() {
+        Set<String> ids = new LinkedHashSet<>();
+        try {
+            JSONArray array = new JSONArray(sp.getString("dlnaConnectedDeviceIds", "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                String id = array.optString(i, "");
+                if (!id.isEmpty()) ids.add(id);
+            }
+        } catch (Exception ignored) { /* 忽略损坏数据 */ }
+        return ids;
+    }
+
+    public void saveConnectedDeviceIds(Set<String> ids) {
+        JSONArray array = new JSONArray();
+        for (String id : ids) array.put(id);
+        sp.edit().putString("dlnaConnectedDeviceIds", array.toString()).apply();
+    }
+}

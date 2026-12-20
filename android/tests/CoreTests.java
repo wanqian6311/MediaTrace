@@ -1,0 +1,397 @@
+import com.mediatrace.mobile.DlnaCore;
+import com.mediatrace.mobile.DlnaDevice;
+import com.mediatrace.mobile.MediaCore;
+import com.mediatrace.mobile.MediaItem;
+import com.mediatrace.mobile.MediaProbe;
+import com.mediatrace.mobile.MediaStore;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 与上游 test/media.test.js、test/dlna.test.js 对齐的 JVM 单元测试（无第三方依赖）。
+ * 运行：android/tools/test_core.sh
+ */
+public class CoreTests {
+    private static int passed = 0;
+    private static int failed = 0;
+
+    private static void check(String name, boolean condition) {
+        if (condition) { passed++; }
+        else { failed++; System.out.println("FAIL: " + name); }
+    }
+
+    private static void eq(String name, Object actual, Object expected) {
+        boolean same = expected == null ? actual == null : expected.equals(actual);
+        if (same) passed++;
+        else { failed++; System.out.println("FAIL: " + name + " -> expected [" + expected + "] but got [" + actual + "]"); }
+    }
+
+    private static byte[] concat(byte[]... arrays) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] a : arrays) out.write(a, 0, a.length);
+        return out.toByteArray();
+    }
+
+    private static byte[] be32(long value) {
+        return new byte[]{(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value};
+    }
+
+    public static void main(String[] args) throws Exception {
+        testClassify();
+        testYoutube();
+        testDouyinAndM4s();
+        testFlv();
+        testMp4();
+        testM3u8();
+        testKeys();
+        testTencent();
+        testYouku();
+        testFormatDuration();
+        testDlna();
+        testProbe();
+        testStore();
+        System.out.println("passed=" + passed + " failed=" + failed);
+        if (failed > 0) System.exit(1);
+    }
+
+    private static void testClassify() {
+        eq("classify mp4", MediaCore.classifyUrl("https://cdn.test/video.MP4?token=x", ""), "mp4");
+        eq("classify douyin mime", MediaCore.classifyUrl("https://v26-web.douyinvod.com/media-video-avc1/?mime_type=video_mp4", ""), "mp4");
+        eq("classify douyin play", MediaCore.classifyUrl("https://www.douyin.com/aweme/v1/play/?video_id=test", ""), "mp4");
+        eq("classify m3u8 by mime", MediaCore.classifyUrl("https://cdn.test/play?id=1", "application/vnd.apple.mpegurl"), "m3u8");
+        eq("classify ts", MediaCore.classifyUrl("https://cdn.test/live/03_video.ts?token=x", ""), "stream");
+        eq("classify flv", MediaCore.classifyUrl("https://live.test/channel.flv?token=x", ""), "flv");
+        eq("classify m4s", MediaCore.classifyUrl("https://xy.bilivideo.com/video.m4s?deadline=1", "video/mp4"), "m4s");
+        eq("classify youtube", MediaCore.classifyUrl("https://rr1.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4", ""), "youtube");
+        eq("classify image", MediaCore.classifyUrl("https://cdn.test/image.jpg", "image/jpeg"), null);
+    }
+
+    private static void testYoutube() {
+        eq("yt muxed", MediaCore.inferYouTubeTrack("https://rr.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4"), "muxed");
+        eq("yt video", MediaCore.inferYouTubeTrack("https://rr.googlevideo.com/videoplayback?itag=137&mime=video%2Fmp4"), "video");
+        eq("yt audio", MediaCore.inferYouTubeTrack("https://rr.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4"), "audio");
+        String first = "https://rr1.googlevideo.com/videoplayback?id=asset&itag=137&range=0-999&rn=1&rbuf=0&expire=1&sig=signed&n=throttled";
+        String second = "https://rr1.googlevideo.com/videoplayback?id=asset&itag=137&range=1000-1999&rn=2&rbuf=12&expire=1&sig=signed&n=throttled";
+        String normalized = MediaCore.normalizeYouTubePlaybackUrl(first);
+        check("yt normalized drops range", !normalized.contains("range=") && !normalized.contains("rn=") && !normalized.contains("rbuf="));
+        check("yt normalized keeps sig/n", normalized.contains("sig=signed") && normalized.contains("n=throttled"));
+        eq("yt key equal", MediaCore.youtubePlaybackKey(first), MediaCore.youtubePlaybackKey(second));
+    }
+
+    private static void testDouyinAndM4s() {
+        eq("douyin video", MediaCore.inferDouyinMp4Track("https://v11-weba.douyinvod.com/path/media-video-avc1/?mime_type=video_mp4", ""), "video");
+        eq("douyin audio", MediaCore.inferDouyinMp4Track("https://v11-weba.douyinvod.com/path/media-audio-und-mp4a/?mime_type=video_mp4", ""), "audio");
+        eq("m4s video", MediaCore.inferM4sTrack("https://xy.bilivideo.com/video.m4s?token=x", ""), "video");
+        eq("m4s audio", MediaCore.inferM4sTrack("https://xy.bilivideo.com/audio.m4s?token=x", ""), "audio");
+        eq("m4s 30280", MediaCore.inferM4sTrack("https://xy.bilivideo.com/30280.m4s", ""), "audio");
+        eq("m4s 30280 with video/mp4", MediaCore.inferM4sTrack("https://xy.bilivideo.com/upgcxcode/16/23/39212942316/39212942316-1-30280.m4s?token=x", "video/mp4"), "audio");
+    }
+
+    private static void testFlv() {
+        byte[] name = "onMetaData".getBytes(StandardCharsets.UTF_8);
+        byte[] key = "duration".getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.write(2); data.write(0); data.write(name.length); data.write(name, 0, name.length);
+        data.write(8); data.write(be32(1), 0, 4);
+        data.write(0); data.write(key.length); data.write(key, 0, key.length);
+        data.write(0);
+        ByteBuffer.wrap(new byte[8]).putDouble(125.5);
+        byte[] dbl = new byte[8];
+        ByteBuffer.wrap(dbl).putDouble(125.5);
+        data.write(dbl, 0, 8);
+        data.write(0); data.write(0); data.write(9);
+        byte[] dataBytes = data.toByteArray();
+
+        byte[] header = new byte[13];
+        header[0] = 'F'; header[1] = 'L'; header[2] = 'V'; header[3] = 1; header[4] = 5;
+        System.arraycopy(be32(9), 0, header, 5, 4);
+        byte[] tag = new byte[11];
+        tag[0] = 18;
+        tag[1] = (byte) (dataBytes.length >> 16); tag[2] = (byte) (dataBytes.length >> 8); tag[3] = (byte) dataBytes.length;
+        byte[] flv = concat(header, tag, dataBytes, new byte[4]);
+        Map<String, Object> metadata = MediaCore.parseFlvMetadata(flv);
+        check("flv metadata parsed", metadata != null);
+        eq("flv duration", metadata == null ? null : metadata.get("duration"), 125.5);
+    }
+
+    private static void testMp4() {
+        // ftyp(16) + moov(8 + mvhd(108))
+        byte[] ftyp = concat(be32(16), "ftyp".getBytes(StandardCharsets.ISO_8859_1), "isom".getBytes(StandardCharsets.ISO_8859_1), new byte[4]);
+        byte[] mvhdPayload = new byte[100];
+        mvhdPayload[0] = 0; // version 0
+        ByteBuffer.wrap(mvhdPayload).putInt(12, 1000).putInt(16, 125000);
+        byte[] mvhd = concat(be32(108), "mvhd".getBytes(StandardCharsets.ISO_8859_1), mvhdPayload);
+        byte[] moov = concat(be32(8 + mvhd.length), "moov".getBytes(StandardCharsets.ISO_8859_1), mvhd);
+        Double duration = MediaCore.findMp4Duration(concat(ftyp, moov));
+        check("mp4 duration parsed", duration != null && Math.abs(duration - 125.0) < 0.001);
+    }
+
+    private static void testM3u8() {
+        MediaCore.M3u8Playlist parsed = MediaCore.parseM3u8("#EXTM3U\n#EXTINF:4.25,\na.ts\n#EXTINF:5.75,\nb.ts\n#EXT-X-ENDLIST", "https://cdn.test/master.m3u8");
+        eq("m3u8 duration", parsed.duration, 10.0);
+        check("m3u8 endlist", parsed.hasEndList);
+        check("m3u8 media playlist", parsed.isMediaPlaylist);
+        check("m3u8 variants empty", parsed.variants.isEmpty());
+        eq("m3u8 segments", parsed.segments, Arrays.asList("https://cdn.test/a.ts", "https://cdn.test/b.ts"));
+
+        MediaCore.M3u8Playlist live = MediaCore.parseM3u8("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.m4s\"\n#EXTINF:1.00,\n518629601.m4s", "https://live.test/index.m3u8");
+        eq("live duration", live.duration, 1.0);
+        check("live not endlist", !live.hasEndList && live.isMediaPlaylist);
+        eq("live segments", live.segments, Arrays.asList("https://live.test/init.m4s", "https://live.test/518629601.m4s"));
+
+        MediaCore.M3u8Playlist master = MediaCore.parseM3u8("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n720/index.m3u8", "https://cdn.test/master.m3u8");
+        eq("master variants", master.variants, Collections.singletonList("https://cdn.test/720/index.m3u8"));
+
+        MediaCore.M3u8Playlist separate = MediaCore.parseM3u8("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"audio/a.m3u8\",GROUP-ID=\"aac\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"aac\"\nvideo/v.m3u8", "https://pl.test/playlist/master.m3u8");
+        eq("separate variants", separate.variants, Arrays.asList("https://pl.test/playlist/audio/a.m3u8", "https://pl.test/playlist/video/v.m3u8"));
+        check("separate not media playlist", !separate.isMediaPlaylist);
+    }
+
+    private static void testKeys() {
+        String a = "https://cdn.test/live/03_video.ts?index=3&start=36000&end=48000&token=a";
+        String b = "https://cdn.test/live/04_video.ts?index=4&start=48000&end=62000&token=b";
+        eq("stream group", MediaCore.streamGroupKey(a), MediaCore.streamGroupKey(b));
+        eq("segment end", MediaCore.segmentEndSeconds(b), 62.0);
+        eq("media root", MediaCore.mediaRootKey("https://cdn.test/c1/video/master.m3u8?token=1"), "media-root:https://cdn.test/c1");
+        eq("media root m4s", MediaCore.mediaRootKey("https://cdn.test/c1/fragments/001.m4s?token=2"), "media-root:https://cdn.test/c1");
+        check("media root differs", !MediaCore.mediaRootKey("https://cdn.test/c2/001.ts").equals(MediaCore.mediaRootKey("https://cdn.test/c1/001.ts")));
+    }
+
+    private static void testTencent() {
+        String segment = "https://ltscsysw.gtimg.com/signed/svp_50112/path/video.f322062.1.ts?index=5&start=42875&end=52666&brs=2942764&bre=3656599&ver=4&token=secret";
+        eq("tencent infer", MediaCore.inferTencentM3u8(segment, false), "https://ltscsysw.gtimg.com/signed/svp_50112/path/video.f322062.ts.m3u8?ver=4");
+        check("tencent svp", MediaCore.isTencentSvpSegment(segment));
+        eq("tencent other host", MediaCore.inferTencentM3u8("https://other.test/video.f322062.1.ts?ver=4", false), null);
+        check("tencent other host not svp", !MediaCore.isTencentSvpSegment("https://other.test/video.f322062.1.ts?ver=4"));
+        String qqSegment = "https://ltscsy.qq.com/B_signed/svp_50112/path/video.f322062.3.ts?index=3&ver=4&token=secret";
+        eq("tencent qq infer", MediaCore.inferTencentM3u8(qqSegment, false), "https://ltscsy.qq.com/B_signed/svp_50112/path/video.f322062.ts.m3u8?ver=4");
+        check("tencent qq svp", MediaCore.isTencentSvpSegment(qqSegment));
+        String alternate = "https://cdn.example/video.f322062.5.ts?index=5&start=42875&ver=4&token=secret";
+        eq("tencent alternate no page", MediaCore.inferTencentM3u8(alternate, false), null);
+        eq("tencent alternate page", MediaCore.inferTencentM3u8(alternate, true), "https://cdn.example/video.f322062.ts.m3u8?ver=4");
+        check("tencent indexed", MediaCore.isTencentIndexedSegment(alternate));
+        String numbered = "https://cdn.example/B_signed/svp_50112/path/016_gzc_asset.f322062.1.ts?index=1&start=0&ver=4&token=secret";
+        eq("tencent numbered", MediaCore.inferTencentM3u8(numbered, true), "https://cdn.example/B_signed/svp_50112/path/gzc_asset.f322062.ts.m3u8?ver=4");
+
+        String ga = "https://ltsbdy.gtimg.com/B_same/svp_50112/a/video.f1.ts.m3u8?ver=4";
+        String gb = "https://ltsbdy.gtimg.com/B_same/svp_50112/b/video.f2.ts.m3u8?ver=4";
+        eq("tencent group same", MediaCore.tencentVideoGroupKey(ga, false), MediaCore.tencentVideoGroupKey(gb, false));
+        check("tencent group differs", !MediaCore.tencentVideoGroupKey(ga, false).equals(MediaCore.tencentVideoGroupKey("https://ltsbdy.gtimg.com/B_other/svp_50112/a/video.m3u8", false)));
+        eq("tencent group future", MediaCore.tencentVideoGroupKey("https://future-cdn.example/B_same/path/video.m3u8", true), "tencent:https://future-cdn.example/B_same");
+        String proxyA = "https://hash.v.smtcdns.com/moviets.tc.qq.com/proxy-token/B_same/svp_50112/path/016_gzc_video.f1.ts.m3u8?ver=4";
+        String proxyB = "https://hash.v.smtcdns.com/moviets.tc.qq.com/proxy-token/B_same/svp_50112/path/015_gzc_video.f1.ts.m3u8?ver=4";
+        eq("tencent proxy group", MediaCore.tencentVideoGroupKey(proxyA, true), MediaCore.tencentVideoGroupKey(proxyB, true));
+    }
+
+    private static void testYouku() {
+        String master = "https://pl-ali.youku.com/playlist/m3u8?vid=XNTk3MzA5NzgzMg%3D%3D&type=cmfv4hd&ups_key=a";
+        String audio = "http://valipl.example/track/audio.m3u8?vid=XNTk3MzA5NzgzMg%3D%3D&vkey=b";
+        String video = "http://other.example/track/video.m3u8?vid=XNTk3MzA5NzgzMg%3D%3D&vkey=c";
+        eq("youku master/audio", MediaCore.youkuPlaylistGroupKey(master), MediaCore.youkuPlaylistGroupKey(audio));
+        eq("youku master/video", MediaCore.youkuPlaylistGroupKey(master), MediaCore.youkuPlaylistGroupKey(video));
+        eq("youku vid", MediaCore.youkuVideoId(master), "XNTk3MzA5NzgzMg");
+        eq("youku vid mp4", MediaCore.youkuVideoId("https://cdn.test/v.mp4?vid=XNTk3MzA5NzgzMg"), "XNTk3MzA5NzgzMg");
+    }
+
+    private static void testFormatDuration() {
+        eq("format 65", MediaCore.formatDuration(65.0), "1:05");
+        eq("format 3661", MediaCore.formatDuration(3661.0), "1:01:01");
+        eq("format null", MediaCore.formatDuration(null), "未知");
+    }
+
+    private static void testDlna() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Referer", "https://site.test/");
+        headers.put("Cookie", "sid=a&b");
+        headers.put("Accept", "ignored");
+        String xml = DlnaCore.buildDidlLite("https://cdn.test/v.m3u8?a=1&b=2", "m3u8", "cdn.test", headers);
+        check("didl xmlns", xml.contains("xmlns:mt=\"urn:mediatrace:metadata:1\""));
+        check("didl referer", xml.contains("<mt:Header name=\"Referer\">https://site.test/</mt:Header>"));
+        check("didl cookie escaped", xml.contains("sid=a&amp;b"));
+        check("didl ignores accept", !xml.contains("Accept"));
+
+        String env = DlnaCore.buildSetUriEnvelope("https://cdn.test/v.mp4?a=1&b=2", null, "mp4", "cdn.test", new LinkedHashMap<String, String>());
+        check("envelope current uri escaped", env.contains("CurrentURI>https://cdn.test/v.mp4?a=1&amp;b=2"));
+        check("envelope didl escaped", env.contains("&lt;DIDL-Lite"));
+
+        String dual = DlnaCore.buildSetUriEnvelope("https://cdn.test/video.m4s?a=1&b=2", "https://cdn.test/audio.m4s?a=3&b=4", "m4s", "cdn.test", new LinkedHashMap<String, String>());
+        check("envelope audio uri", dual.contains("<CurrentURI>https://cdn.test/video.m4s?a=1&amp;b=2</CurrentURI><CurrentAudioURI>https://cdn.test/audio.m4s?a=3&amp;b=4</CurrentAudioURI>"));
+
+        eq("dlna time", DlnaCore.formatDlnaTime(3723.9), "01:02:03");
+        check("seek envelope", DlnaCore.buildSeekEnvelope(3723.9).contains("<Unit>REL_TIME</Unit><Target>01:02:03</Target>"));
+
+        Map<String, String> raw = new LinkedHashMap<>();
+        raw.put("origin", "x"); raw.put("Range", "bytes=0-1"); raw.put("authorization", "Bearer x"); raw.put("user-agent", "UA");
+        Map<String, String> normalized = DlnaCore.normalizeHeaders(raw);
+        check("normalize headers", normalized.size() == 3 && "x".equals(normalized.get("Origin"))
+                && "Bearer x".equals(normalized.get("Authorization")) && "UA".equals(normalized.get("User-Agent"))
+                && !normalized.containsKey("Range"));
+
+        Map<String, String> dup = new LinkedHashMap<>();
+        dup.put("referer", "old"); dup.put("Referer", "new"); dup.put("COOKIE", "sid=1");
+        Map<String, String> dedup = DlnaCore.normalizeHeaders(dup);
+        check("normalize dedupe", dedup.size() == 2 && "new".equals(dedup.get("Referer")) && "sid=1".equals(dedup.get("Cookie")));
+
+        Map<String, String> mgtv = DlnaCore.playbackHeadersForPage("https://www.mgtv.com/b/894696/24537154.html?_source_=D", null);
+        check("mgtv headers", mgtv.size() == 2 && "https://www.mgtv.com/".equals(mgtv.get("Referer")) && "https://www.mgtv.com".equals(mgtv.get("Origin")));
+
+        Map<String, String> override = new LinkedHashMap<>();
+        override.put("referer", "https://www.mgtv.com/"); override.put("user-agent", "Safari");
+        Map<String, String> mgtv2 = DlnaCore.playbackHeadersForPage("https://www.mgtv.com/b/1/2.html", override);
+        check("mgtv override", mgtv2.size() == 3 && "Safari".equals(mgtv2.get("User-Agent")) && "https://www.mgtv.com/".equals(mgtv2.get("Referer")));
+
+        Map<String, String> bili = DlnaCore.playbackHeadersForPage("https://www.bilibili.com/video/BV1bB3Q6tEhE/", null);
+        check("bilibili headers", "https://www.bilibili.com/".equals(bili.get("Referer")) && "https://www.bilibili.com".equals(bili.get("Origin")));
+        Map<String, String> douyin = DlnaCore.playbackHeadersForPage("https://www.douyin.com/video/123456789", null);
+        check("douyin headers", "https://www.douyin.com/".equals(douyin.get("Referer")) && "https://www.douyin.com".equals(douyin.get("Origin")));
+
+        String desc = "<?xml version=\"1.0\"?><root><URLBase>http://192.168.0.112:9030/</URLBase><device>"
+                + "<friendlyName>客厅播放器</friendlyName><UDN>uuid:renderer-1</UDN><serviceList><service>"
+                + "<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                + "<controlURL>/upnp/control/AVTransport</controlURL></service></serviceList></device></root>";
+        DlnaDevice d1 = DlnaCore.parseDlnaDescription(desc, "http://192.168.0.112:9030/description.xml");
+        check("desc id/name", "uuid:renderer-1".equals(d1.id) && "客厅播放器".equals(d1.name));
+        check("desc control", "http://192.168.0.112:9030/upnp/control/AVTransport".equals(d1.controlURL) && "192.168.0.112:9030".equals(d1.host));
+
+        String lebo = "<?xml version=\"1.0\"?><root><device><friendlyName>乐播投屏</friendlyName>"
+                + "<UDN>uuid:lebo-renderer</UDN><serviceList><service>"
+                + "<serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>"
+                + "<controlURL>service/avtransport/control</controlURL></service></serviceList></device></root>";
+        DlnaDevice d2 = DlnaCore.parseDlnaDescription(lebo, "http://192.168.0.88:15000/dlna/renderer");
+        check("lebo serviceId", "uuid:lebo-renderer".equals(d2.id) && "乐播投屏".equals(d2.name)
+                && "http://192.168.0.88:15000/dlna/service/avtransport/control".equals(d2.controlURL));
+
+        String hp = "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
+                + "<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>"
+                + "<friendlyName>投屏电视（索尼）G5</friendlyName><manufacturer>Microsoft Corporation</manufacturer>"
+                + "<UDN>uuid:0a2ef09a-8280-84f4-6fe6-6377164bae46</UDN><serviceList><service>"
+                + "<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                + "<serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>"
+                + "<controlURL>_urn:schemas-upnp-org:service:AVTransport_control</controlURL>"
+                + "</service><service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>"
+                + "<controlURL>_urn:schemas-upnp-org:service:ConnectionManager_control</controlURL>"
+                + "</service></serviceList></device><URLBase>http://192.168.0.100:49152</URLBase></root>";
+        DlnaDevice d3 = DlnaCore.parseDlnaDescription(hp, "http://192.168.0.100:49152/description.xml");
+        check("hp device", "uuid:0a2ef09a-8280-84f4-6fe6-6377164bae46".equals(d3.id) && "投屏电视（索尼）G5".equals(d3.name)
+                && "http://192.168.0.100:49152/_urn:schemas-upnp-org:service:AVTransport_control".equals(d3.controlURL)
+                && "192.168.0.100:49152".equals(d3.host));
+
+        String fallback = "<root><device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>"
+                + "<friendlyName>乐播兼容接收器</friendlyName><serviceList><service>"
+                + "<controlURL>/lebo/control</controlURL></service></serviceList></device></root>";
+        DlnaDevice d4 = DlnaCore.parseDlnaDescription(fallback, "http://192.168.0.90:18000/rootDesc");
+        eq("renderer fallback", d4.controlURL, "http://192.168.0.90:18000/lebo/control");
+        boolean threw = false;
+        try { DlnaCore.parseDlnaDescription(fallback.replace("MediaRenderer", "MediaServer"), "http://192.168.0.90:18000/rootDesc"); }
+        catch (RuntimeException e) { threw = e.getMessage().contains("没有可确定的 AVTransport"); }
+        check("non-renderer throws", threw);
+
+        double[] pos = DlnaCore.parsePositionInfo("<s:Envelope><s:Body><u:GetPositionInfoResponse><TrackDuration>00:45:30</TrackDuration><RelTime>00:01:23.500</RelTime></u:GetPositionInfoResponse></s:Body></s:Envelope>");
+        check("position parse", Math.abs(pos[0] - 83.5) < 0.001 && Math.abs(pos[1] - 2730) < 0.001);
+    }
+
+    private static void testProbe() throws Exception {
+        final Map<String, String> files = new LinkedHashMap<>();
+        files.put("https://pl.test/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n720/index.m3u8");
+        files.put("https://pl.test/720/index.m3u8", "#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXTINF:6.0,\nseg2.ts\n#EXT-X-ENDLIST");
+        MediaProbe.M3u8Info m3u8 = MediaProbe.getM3u8Info("https://pl.test/master.m3u8", new MediaProbe.TextFetcher() {
+            @Override public String fetchText(String url) { return files.get(url); }
+        });
+        eq("probe m3u8 duration", m3u8.duration, 10.0);
+        eq("probe m3u8 type", m3u8.streamType, "vod");
+        eq("probe m3u8 child playlist", m3u8.childPlaylists, Collections.singletonList("https://pl.test/720/index.m3u8"));
+        eq("probe m3u8 segments", m3u8.segments, Arrays.asList("https://pl.test/720/seg1.ts", "https://pl.test/720/seg2.ts"));
+
+        final byte[] head = new byte[1024];
+        MediaProbe.Mp4Info mp4 = MediaProbe.getMp4Duration("https://cdn.test/v.mp4", new MediaProbe.RangeFetcher() {
+            @Override public MediaProbe.RangeResult fetchRange(String url, String range) {
+                MediaProbe.RangeResult r = new MediaProbe.RangeResult();
+                r.buffer = new byte[]{1, 2, 3};
+                r.partial = range.startsWith("bytes=0");
+                return r;
+            }
+        });
+        eq("probe mp4 bytesRead", mp4.bytesRead, 6);
+        check("probe mp4 null duration", mp4.duration == null);
+    }
+
+    private static void testStore() {
+        final List<Runnable> scheduled = new ArrayList<>();
+        MediaStore store = new MediaStore(new MediaStore.Scheduler() {
+            @Override public void postDelayed(Runnable runnable, long delayMs) { scheduled.add(runnable); }
+        }, null);
+        store.setPage("https://www.example.com/watch/1");
+
+        // 1. 同一目录的 TS 分片归组为一条
+        store.addCandidate("https://cdn.test/live/03_video.ts?index=3&start=0&end=4000", "", "network", null);
+        store.addCandidate("https://cdn.test/live/04_video.ts?index=4&start=4000&end=8000", "", "network", null);
+        eq("stream grouped", store.size(), 1);
+        MediaItem stream = store.snapshot().get(0);
+        eq("stream kind", stream.kind, "stream");
+        eq("stream count", stream.segmentCount, 2);
+        eq("stream duration", stream.duration, 8.0);
+
+        // 2. M3U8 到达后，同目录 TS 分片被移除
+        store.addCandidate("https://cdn.test/live/index.m3u8?token=1", "", "network", null);
+        eq("hls supersedes segments", store.size(), 1);
+        eq("hls item kind", store.snapshot().get(0).kind, "m3u8");
+        store.addCandidate("https://cdn.test/live/05_video.ts?index=5&start=8000&end=12000", "", "network", null);
+        eq("hls suppresses later segments", store.size(), 1);
+
+        // 3. 清空后抑制旧地址，新地址仍可发现
+        store.clearWithSuppress();
+        eq("cleared", store.size(), 0);
+        store.addCandidate("https://cdn.test/live/index.m3u8?token=1", "", "network", null);
+        eq("stale suppressed", store.size(), 0);
+        store.addCandidate("https://cdn.test/live/other.m3u8?token=2", "", "network", null);
+        eq("new m3u8 after clear", store.size(), 1);
+
+        // 4. 页面切换清空
+        store.setPage("https://www.example.com/watch/2");
+        eq("page switch resets", store.size(), 0);
+
+        // 5. M4S 延迟归类 + B 站音视频配对
+        store.setPage("https://www.bilibili.com/video/BV1test/");
+        store.addCandidate("https://xy.bilivideo.com/upgcxcode/a/123-1-30080.m4s?token=1", "video/mp4", "network", null);
+        store.addCandidate("https://xy.bilivideo.com/upgcxcode/a/123-1-30280.m4s?token=1", "video/mp4", "network", null);
+        eq("m4s queued not committed", store.size(), 0);
+        check("m4s flush scheduled", !scheduled.isEmpty());
+        for (Runnable runnable : new ArrayList<>(scheduled)) runnable.run();
+        scheduled.clear();
+        eq("m4s paired into one", store.size(), 1);
+        MediaItem video = store.snapshot().get(0);
+        check("m4s video has audioUrl", "video".equals(video.mediaTrack) && video.audioUrl != null && video.audioUrl.contains("30280"));
+        check("m4s ready on bilibili", "ready".equals(video.status));
+
+        // 6. 权威 DASH 元数据替换 m4s 列表并带清晰度
+        List<MediaStore.DashEntry> entries = new ArrayList<>();
+        MediaStore.DashEntry v1080 = new MediaStore.DashEntry();
+        v1080.key = "video|80|avc1|1920|1080|u1"; v1080.fileKey = "v1080.m4s";
+        v1080.url = "https://xy.bilivideo.com/dash/v1080.m4s?token=9"; v1080.mediaTrack = "video";
+        v1080.width = 1920; v1080.height = 1080; v1080.qualityId = 80; v1080.bandwidth = 3000;
+        v1080.codecs = "avc1.640032"; v1080.qualityLabel = "高清 1080P";
+        MediaStore.DashEntry a64 = new MediaStore.DashEntry();
+        a64.key = "audio|30280|mp4a|0|0|u2"; a64.fileKey = "30280.m4s";
+        a64.url = "https://xy.bilivideo.com/dash/30280.m4s?token=9"; a64.mediaTrack = "audio";
+        a64.qualityId = 30280; a64.bandwidth = 128; a64.codecs = "mp4a.40.2";
+        entries.add(v1080); entries.add(a64);
+        check("dash applied", store.applyBilibiliDash(entries, 305.0, "window.__playinfo__"));
+        eq("dash single merged video", store.size(), 1);
+        MediaItem merged = store.snapshot().get(0);
+        check("dash video fields", merged.url.contains("v1080.m4s")
+                && merged.resolutionWidth == 1920 && merged.audioUrl != null && merged.audioUrl.contains("30280.m4s")
+                && "高清 1080P".equals(merged.qualityLabel) && merged.duration != null && Math.abs(merged.duration - 305.0) < 0.001);
+
+        // 7. 配对播放项：点击音频轨也应投视频轨并携带音频
+        MediaItem paired = store.pairedPlaybackItem(merged);
+        check("paired playback keeps audio", paired.audioUrl != null && paired.audioUrl.contains("30280.m4s"));
+    }
+}

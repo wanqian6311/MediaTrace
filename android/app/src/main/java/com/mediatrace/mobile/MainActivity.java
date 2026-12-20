@@ -1,0 +1,1209 @@
+package com.mediatrace.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * MediaTrace 安卓版主界面：内置浏览器（WebView）+ 媒体发现面板 + DLNA 投屏面板。
+ * 发现与投屏方法移植自 MediaTrace 扩展：网络请求拦截（对应 webRequest）+ 页面注入脚本（对应 content.js / traffic-main.js）
+ * + 原生 SSDP/DLNA（对应 native-host）。
+ */
+public class MainActivity extends Activity {
+    private static final String HOME_URL = "file:///android_asset/home.html";
+    private static final int COLOR_PRIMARY = Color.parseColor("#007AFF");
+    private static final int COLOR_SECONDARY = Color.parseColor("#6B6B70");
+    private static final int COLOR_DANGER = Color.parseColor("#FF3B30");
+
+    private WebView webView;
+    private EditText urlInput;
+    private ProgressBar progressBar;
+    private Switch detectSwitch;
+    private TextView btnMedia;
+    private TextView btnDevices;
+    private TextView btnBack;
+    private TextView btnForward;
+    private TextView btnReload;
+    private TextView btnHome;
+    private TextView castInfo;
+    private TextView castStop;
+    private SeekBar castSeek;
+    private LinearLayout castBar;
+    private View sheetScrim;
+    private LinearLayout sheetRoot;
+    private TextView sheetTitle;
+    private TextView btnClose;
+    private TextView tabMedia;
+    private TextView tabDevices;
+    private LinearLayout panelMedia;
+    private LinearLayout panelDevices;
+    private TextView mediaSummary;
+    private TextView mediaEmpty;
+    private TextView btnClear;
+    private ListView mediaList;
+    private TextView deviceStatus;
+    private TextView btnRefresh;
+    private CheckBox rememberDevice;
+    private CheckBox autoCastNext;
+    private TextView btnToggleManual;
+    private LinearLayout manualForm;
+    private EditText deviceName;
+    private EditText deviceUrl;
+    private TextView btnAddDevice;
+    private TextView btnToggleLog;
+    private TextView logText;
+    private TextView deviceEmpty;
+    private ListView deviceList;
+
+    private MediaAdapter mediaAdapter;
+    private DeviceAdapter deviceAdapter;
+    private MediaStore store;
+    private Prefs prefs;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private ExecutorService ioPool;
+
+    private String injectJs = "";
+    private String currentPageUrl = "";
+    private List<DlnaDevice> devices = new ArrayList<>();
+    private String selectedDeviceId;
+    private Set<String> connectedIds = new LinkedHashSet<>();
+    private boolean sheetOpen = false;
+    private boolean devicesTab = false;
+    private boolean urlBarFocused = false;
+
+    private boolean castingActive = false;
+    private DlnaDevice castingDevice;
+    private String castingMediaUrl = "";
+    private Double castingDuration;
+    private int positionFailures = 0;
+    private long lastSeekAt = 0;
+    private boolean userDraggingSeek = false;
+    private String autoCastSessionPage = "";
+    private String autoCastSessionMedia = "";
+    private boolean autoCastInFlight = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = new Prefs(this);
+        ioPool = Executors.newCachedThreadPool();
+        injectJs = readAsset("inject.js");
+        setContentView(R.layout.activity_main);
+        bindViews();
+        setupListeners();
+
+        devices = prefs.getDevices();
+        selectedDeviceId = prefs.getSelectedDeviceId();
+        connectedIds = new LinkedHashSet<>(prefs.getConnectedDeviceIds());
+        if (findDevice(selectedDeviceId) == null) selectedDeviceId = null;
+
+        store = new MediaStore(new MediaStore.Scheduler() {
+            @Override public void postDelayed(Runnable runnable, long delayMs) {
+                handler.postDelayed(runnable, delayMs);
+            }
+        }, new MediaStore.Listener() {
+            @Override public void onMediaChanged() {
+                onStoreChanged();
+            }
+        });
+        store.setDetectionEnabled(prefs.isDetectionEnabled());
+        detectSwitch.setChecked(prefs.isDetectionEnabled());
+
+        initWebView();
+        refreshMediaUi();
+        refreshDeviceUi();
+
+        String startUrl = savedInstanceState == null ? null : savedInstanceState.getString("pageUrl");
+        if (savedInstanceState != null) {
+            devicesTab = savedInstanceState.getBoolean("devicesTab", false);
+            if (savedInstanceState.getBoolean("sheetOpen", false)) openSheet(devicesTab);
+        }
+        webView.loadUrl(startUrl == null || startUrl.isEmpty() ? HOME_URL : startUrl);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString("pageUrl", currentPageUrl);
+        outState.putBoolean("sheetOpen", sheetOpen);
+        outState.putBoolean("devicesTab", devicesTab);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null) webView.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) webView.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (ioPool != null) ioPool.shutdownNow();
+        if (webView != null) {
+            webView.removeJavascriptInterface("MediaTrace");
+            webView.destroy();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (sheetOpen) { closeSheet(); return; }
+        if (webView != null && webView.canGoBack()) { webView.goBack(); return; }
+        super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------------
+    // 视图初始化
+    // ---------------------------------------------------------------------
+
+    private void bindViews() {
+        webView = (WebView) findViewById(R.id.webview);
+        urlInput = (EditText) findViewById(R.id.url_input);
+        progressBar = (ProgressBar) findViewById(R.id.progress);
+        detectSwitch = (Switch) findViewById(R.id.detect_switch);
+        btnMedia = (TextView) findViewById(R.id.btn_media);
+        btnDevices = (TextView) findViewById(R.id.btn_devices);
+        btnBack = (TextView) findViewById(R.id.btn_back);
+        btnForward = (TextView) findViewById(R.id.btn_forward);
+        btnReload = (TextView) findViewById(R.id.btn_reload);
+        btnHome = (TextView) findViewById(R.id.btn_home);
+        castInfo = (TextView) findViewById(R.id.cast_info);
+        castStop = (TextView) findViewById(R.id.cast_stop);
+        castSeek = (SeekBar) findViewById(R.id.cast_seek);
+        castBar = (LinearLayout) findViewById(R.id.cast_bar);
+        sheetScrim = findViewById(R.id.sheet_scrim);
+        sheetRoot = (LinearLayout) findViewById(R.id.sheet_root);
+        sheetTitle = (TextView) findViewById(R.id.sheet_title);
+        btnClose = (TextView) findViewById(R.id.btn_close);
+        tabMedia = (TextView) findViewById(R.id.tab_media);
+        tabDevices = (TextView) findViewById(R.id.tab_devices);
+        panelMedia = (LinearLayout) findViewById(R.id.panel_media);
+        panelDevices = (LinearLayout) findViewById(R.id.panel_devices);
+        mediaSummary = (TextView) findViewById(R.id.media_summary);
+        mediaEmpty = (TextView) findViewById(R.id.media_empty);
+        btnClear = (TextView) findViewById(R.id.btn_clear);
+        mediaList = (ListView) findViewById(R.id.media_list);
+        deviceStatus = (TextView) findViewById(R.id.device_status);
+        btnRefresh = (TextView) findViewById(R.id.btn_refresh);
+        rememberDevice = (CheckBox) findViewById(R.id.remember_device);
+        autoCastNext = (CheckBox) findViewById(R.id.auto_cast_next);
+        btnToggleManual = (TextView) findViewById(R.id.btn_toggle_manual);
+        manualForm = (LinearLayout) findViewById(R.id.manual_form);
+        deviceName = (EditText) findViewById(R.id.device_name);
+        deviceUrl = (EditText) findViewById(R.id.device_url);
+        btnAddDevice = (TextView) findViewById(R.id.btn_add_device);
+        btnToggleLog = (TextView) findViewById(R.id.btn_toggle_log);
+        logText = (TextView) findViewById(R.id.log_text);
+        deviceEmpty = (TextView) findViewById(R.id.device_empty);
+        deviceList = (ListView) findViewById(R.id.device_list);
+    }
+
+    private void setupListeners() {
+        mediaAdapter = new MediaAdapter(this, new MediaAdapter.Listener() {
+            @Override public void onCast(MediaItem item, TextView button) {
+                DlnaDevice device = findDevice(selectedDeviceId);
+                if (device == null) {
+                    openSheet(true);
+                    deviceStatus.setText("请先选择一个 DLNA 设备");
+                    toast("请选择设备", "请先选择一个 DLNA 设备", true);
+                    return;
+                }
+                performCast(item, device, button);
+            }
+
+            @Override public void onCopy(MediaItem item, TextView button) {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("media-url", item.url));
+                button.setText("已复制");
+                toast("已复制", item.url, false);
+            }
+        });
+        mediaList.setAdapter(mediaAdapter);
+
+        deviceAdapter = new DeviceAdapter(this, new DeviceAdapter.Listener() {
+            @Override public void onSelect(DlnaDevice device) {
+                selectedDeviceId = device.id;
+                if (prefs.isRememberDevice()) prefs.setSelectedDeviceId(selectedDeviceId);
+                refreshDeviceUi();
+                toast("已选择设备", device.name, false);
+            }
+
+            @Override public void onRemove(DlnaDevice device) {
+                devices.remove(device);
+                if (device.id.equals(selectedDeviceId)) {
+                    selectedDeviceId = null;
+                    prefs.setSelectedDeviceId(null);
+                }
+                connectedIds.remove(device.id);
+                prefs.saveDevices(devices);
+                prefs.saveConnectedDeviceIds(connectedIds);
+                refreshDeviceUi();
+                deviceStatus.setText("已删除 · " + device.name);
+            }
+        });
+        deviceList.setAdapter(deviceAdapter);
+
+        // 地址栏
+        findViewById(R.id.btn_go).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { navigateFromInput(); }
+        });
+        urlInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                    navigateFromInput();
+                    return true;
+                }
+                return false;
+            }
+        });
+        urlInput.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) { urlBarFocused = hasFocus; }
+        });
+        btnBack.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (webView.canGoBack()) webView.goBack(); }
+        });
+        btnForward.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (webView.canGoForward()) webView.goForward(); }
+        });
+        btnReload.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { webView.reload(); }
+        });
+        btnHome.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { webView.loadUrl(HOME_URL); }
+        });
+
+        // 底部栏
+        detectSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                prefs.setDetectionEnabled(isChecked);
+                store.setDetectionEnabled(isChecked);
+                refreshMediaUi();
+                if (isChecked) {
+                    toast("自动检测已开启", "正在刷新页面以重新捕获媒体", false);
+                    webView.reload();
+                } else {
+                    toast("自动检测已关闭", "已清空当前页面检测结果", false);
+                }
+            }
+        });
+        btnMedia.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openSheet(false); }
+        });
+        btnDevices.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openSheet(true); }
+        });
+
+        // 面板
+        sheetScrim.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { closeSheet(); }
+        });
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { closeSheet(); }
+        });
+        tabMedia.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showTab(false); }
+        });
+        tabDevices.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showTab(true); }
+        });
+        btnClear.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("清空检测结果？")
+                        .setMessage("将清除当前网页已经捕获的全部媒体地址，此操作无法撤销。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("清空", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                                store.clearWithSuppress();
+                            }
+                        }).show();
+            }
+        });
+
+        // 投屏控制条
+        castStop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stopCasting(true); }
+        });
+        castSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) { /* 拖动中不处理 */ }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { userDraggingSeek = true; }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                userDraggingSeek = false;
+                if (!castingActive || castingDevice == null || castingDuration == null || castingDuration <= 0) return;
+                double target = castingDuration * seekBar.getProgress() / 1000.0;
+                seekCasting(seekBar.getProgress() == 0 ? 0 : target);
+            }
+        });
+
+        // 设备面板
+        btnRefresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { refreshDevices(); }
+        });
+        rememberDevice.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                prefs.setRememberDevice(isChecked);
+                if (!isChecked) {
+                    selectedDeviceId = null;
+                    prefs.setSelectedDeviceId(null);
+                }
+                refreshDeviceUi();
+            }
+        });
+        autoCastNext.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (isChecked && selectedDeviceId == null) {
+                    autoCastNext.setChecked(false);
+                    toast("请先选择设备", "选择一个 DLNA 设备后再开启下一集投屏", true);
+                    return;
+                }
+                prefs.setAutoCastNext(isChecked);
+                if (isChecked) {
+                    toast("下一集投屏已开启", "当前视频和之后检测到的新视频将投到所选设备", false);
+                    scheduleAutoCast();
+                } else {
+                    handler.removeCallbacks(autoCastRunnable);
+                }
+            }
+        });
+        btnToggleManual.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean show = manualForm.getVisibility() != View.VISIBLE;
+                manualForm.setVisibility(show ? View.VISIBLE : View.GONE);
+                btnToggleManual.setText(show ? "手动添加设备 ▴" : "手动添加设备 ▾");
+            }
+        });
+        btnAddDevice.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { addManualDevice(); }
+        });
+        btnToggleLog.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean show = logText.getVisibility() != View.VISIBLE;
+                logText.setVisibility(show ? View.VISIBLE : View.GONE);
+                btnToggleLog.setText(show ? "搜索日志 ▴" : "搜索日志 ▾");
+            }
+        });
+    }
+
+    private String readAsset(String name) {
+        try {
+            InputStream input = getAssets().open(name);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) > 0) output.write(buffer, 0, count);
+            input.close();
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // WebView 与发现
+    // ---------------------------------------------------------------------
+
+    private void initWebView() {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        webView.setBackgroundColor(Color.WHITE);
+        webView.addJavascriptInterface(new Bridge(), "MediaTrace");
+        webView.setWebViewClient(new MtWebViewClient());
+        webView.setWebChromeClient(new MtChromeClient());
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public void post(String json) {
+            if (json == null) return;
+            handler.post(new Runnable() {
+                @Override public void run() { handleBridgeMessage(json); }
+            });
+        }
+    }
+
+    private void handleBridgeMessage(String json) {
+        try {
+            JSONObject msg = new JSONObject(json);
+            String type = msg.optString("type", "");
+            if ("DISCOVERED_URL".equals(type)) {
+                String url = msg.optString("url", "");
+                String contentType = msg.optString("contentType", "");
+                String source = msg.optString("source", "dom");
+                String pageUrl = msg.optString("pageUrl", "");
+                if (!pageUrl.isEmpty() && !currentPageUrl.isEmpty() && !pageUrl.equals(currentPageUrl)) return;
+                store.addCandidate(url, contentType, source, null);
+            } else if ("PAGE_NAVIGATION_STARTED".equals(type) || "PAGE_NAVIGATED".equals(type)) {
+                String url = msg.optString("url", "");
+                if (!url.isEmpty()) onMainFrameUrl(url);
+            } else if ("BILIBILI_DASH_METADATA".equals(type)) {
+                JSONArray array = msg.optJSONArray("entries");
+                List<MediaStore.DashEntry> entries = new ArrayList<>();
+                if (array != null) {
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject o = array.optJSONObject(i);
+                        if (o == null) continue;
+                        MediaStore.DashEntry entry = new MediaStore.DashEntry();
+                        entry.key = o.optString("key", "");
+                        entry.fileKey = o.optString("fileKey", "");
+                        entry.url = o.optString("url", "");
+                        entry.mediaTrack = o.optString("mediaTrack", "unknown");
+                        entry.width = o.optInt("width", 0);
+                        entry.height = o.optInt("height", 0);
+                        int qualityId = o.optInt("qualityId", 0);
+                        entry.qualityId = qualityId > 0 ? qualityId : null;
+                        entry.qualityLabel = o.optString("qualityLabel", "");
+                        entry.bandwidth = o.optDouble("bandwidth", 0);
+                        entry.size = o.isNull("size") ? null : o.optDouble("size", 0);
+                        JSONArray backups = o.optJSONArray("backupUrls");
+                        if (backups != null) {
+                            for (int j = 0; j < backups.length(); j++) entry.backupUrls.add(backups.optString(j, ""));
+                        }
+                        entry.frameRate = o.isNull("frameRate") ? null : String.valueOf(o.opt("frameRate"));
+                        entry.codecs = o.optString("codecs", "");
+                        entry.mimeType = o.optString("mimeType", "");
+                        entries.add(entry);
+                    }
+                }
+                store.applyBilibiliDash(entries, msg.optDouble("duration", 0), msg.optString("source", ""));
+            }
+        } catch (Exception ignored) { /* 忽略格式异常的消息 */ }
+    }
+
+    private void onMainFrameUrl(String url) {
+        if (url == null || url.isEmpty()) return;
+        if (url.equals(currentPageUrl)) return;
+        currentPageUrl = url;
+        store.setPage(url);
+        if (!urlBarFocused) urlInput.setText(url);
+        updateNavUi();
+        refreshMediaUi();
+    }
+
+    private void onNetworkRequest(String url, Map<String, String> headers) {
+        store.rememberHeaders(url, headers);
+        store.addCandidate(url, "", "network", headers);
+    }
+
+    private void injectJs() {
+        if (injectJs == null || injectJs.isEmpty() || webView == null) return;
+        webView.evaluateJavascript(injectJs, null);
+    }
+
+    private class MtWebViewClient extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            try {
+                Uri uri = request.getUrl();
+                String url = uri == null ? "" : uri.toString();
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    if (request.isForMainFrame() && "GET".equalsIgnoreCase(request.getMethod())) {
+                        handler.post(new Runnable() {
+                            @Override public void run() { onMainFrameUrl(url); }
+                        });
+                    }
+                    if (MediaCore.classifyUrl(url, "") != null) {
+                        final Map<String, String> headers = DlnaCore.normalizeHeaders(request.getRequestHeaders());
+                        handler.post(new Runnable() {
+                            @Override public void run() { onNetworkRequest(url, headers); }
+                        });
+                    }
+                }
+            } catch (Exception ignored) { /* 拦截失败不影响页面加载 */ }
+            return null;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            super.onPageStarted(view, url, favicon);
+            progressBar.setVisibility(View.VISIBLE);
+            onMainFrameUrl(url);
+            injectJs();
+            updateNavUi();
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            progressBar.setVisibility(View.GONE);
+            injectJs();
+            updateNavUi();
+            if (!urlBarFocused && url != null) urlInput.setText(url);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            String url = request.getUrl() == null ? "" : request.getUrl().toString();
+            return !(url.startsWith("http://") || url.startsWith("https://") || url.startsWith("file:///android_asset/"));
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            super.onReceivedError(view, request, error);
+            if (request.isForMainFrame() && error != null) {
+                toast("页面加载失败", String.valueOf(error.getDescription()), true);
+            }
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, android.net.http.SslError error) {
+            handler.cancel();
+            toast("已阻止访问", "网站证书存在错误", true);
+        }
+    }
+
+    private class MtChromeClient extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int newProgress) {
+            progressBar.setProgress(newProgress);
+            progressBar.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+        }
+
+        @Override
+        public boolean onJsAlert(WebView view, String url, String message, final android.webkit.JsResult result) {
+            new AlertDialog.Builder(MainActivity.this).setMessage(message)
+                    .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) { result.confirm(); }
+                    }).setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface dialog) { result.cancel(); }
+                    }).show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsConfirm(WebView view, String url, String message, final android.webkit.JsResult result) {
+            new AlertDialog.Builder(MainActivity.this).setMessage(message)
+                    .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) { result.confirm(); }
+                    })
+                    .setNegativeButton("取消", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) { result.cancel(); }
+                    })
+                    .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface dialog) { result.cancel(); }
+                    }).show();
+            return true;
+        }
+
+        @Override
+        public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, final android.webkit.JsPromptResult result) {
+            final EditText input = new EditText(MainActivity.this);
+            input.setInputType(InputType.TYPE_CLASS_TEXT);
+            input.setText(defaultValue == null ? "" : defaultValue);
+            new AlertDialog.Builder(MainActivity.this).setMessage(message).setView(input)
+                    .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) { result.confirm(input.getText().toString()); }
+                    })
+                    .setNegativeButton("取消", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) { result.cancel(); }
+                    })
+                    .setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface dialog) { result.cancel(); }
+                    }).show();
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 地址栏与导航
+    // ---------------------------------------------------------------------
+
+    private void navigateFromInput() {
+        String input = urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
+        if (input.isEmpty()) return;
+        String target;
+        if (input.startsWith("http://") || input.startsWith("https://")) {
+            target = input;
+        } else if (input.startsWith("file:///android_asset/")) {
+            target = input;
+        } else if (input.contains(".") && !input.contains(" ")) {
+            target = "https://" + input;
+        } else {
+            try {
+                target = "https://www.bing.com/search?q=" + URLEncoder.encode(input, "UTF-8");
+            } catch (Exception e) {
+                target = "https://www.bing.com/search?q=" + input;
+            }
+        }
+        urlBarFocused = false;
+        urlInput.clearFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
+        webView.loadUrl(target);
+    }
+
+    private void updateNavUi() {
+        boolean canBack = webView != null && webView.canGoBack();
+        boolean canForward = webView != null && webView.canGoForward();
+        btnBack.setAlpha(canBack ? 1f : 0.3f);
+        btnForward.setAlpha(canForward ? 1f : 0.3f);
+    }
+
+    // ---------------------------------------------------------------------
+    // 面板与媒体列表
+    // ---------------------------------------------------------------------
+
+    private void openSheet(boolean showDevices) {
+        sheetOpen = true;
+        sheetScrim.setVisibility(View.VISIBLE);
+        showTab(showDevices);
+    }
+
+    private void closeSheet() {
+        sheetOpen = false;
+        sheetScrim.setVisibility(View.GONE);
+    }
+
+    private void showTab(boolean showDevices) {
+        devicesTab = showDevices;
+        panelMedia.setVisibility(showDevices ? View.GONE : View.VISIBLE);
+        panelDevices.setVisibility(showDevices ? View.VISIBLE : View.GONE);
+        sheetTitle.setText(showDevices ? "投屏设备" : "当前网页媒体");
+        tabMedia.setTextColor(showDevices ? COLOR_SECONDARY : COLOR_PRIMARY);
+        tabDevices.setTextColor(showDevices ? COLOR_PRIMARY : COLOR_SECONDARY);
+        tabMedia.setSelected(!showDevices);
+        tabDevices.setSelected(showDevices);
+        tabMedia.setTypeface(null, showDevices ? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
+        tabDevices.setTypeface(null, showDevices ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+
+    private void onStoreChanged() {
+        refreshMediaUi();
+        startEnrichmentForIdleItems();
+        scheduleAutoCast();
+    }
+
+    private void refreshMediaUi() {
+        if (mediaAdapter == null) return;
+        boolean enabled = prefs.isDetectionEnabled();
+        List<MediaItem> items = enabled ? store.snapshot() : new ArrayList<MediaItem>();
+        mediaAdapter.setItems(items);
+        if (!enabled) {
+            mediaSummary.setText("检测功能已关闭");
+            mediaEmpty.setText("打开“自动检测”后，应用会监测 M3U8、MP4、FLV、M4S 和分片流");
+            mediaEmpty.setVisibility(View.VISIBLE);
+        } else {
+            mediaSummary.setText("发现 " + items.size() + " 个媒体资源");
+            mediaEmpty.setText("暂未发现媒体流\n请先播放视频，然后重新打开面板");
+            mediaEmpty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        mediaList.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+        btnMedia.setText("媒体 (" + items.size() + ")");
+        if (castingActive && castingDevice != null) {
+            btnDevices.setText("投屏中: " + castingDevice.name);
+        } else {
+            DlnaDevice selected = findDevice(selectedDeviceId);
+            btnDevices.setText(selected == null ? "设备: 未选择" : "设备: " + selected.name);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 元数据解析（对应 background.js enrich）
+    // ---------------------------------------------------------------------
+
+    private void startEnrichmentForIdleItems() {
+        for (MediaItem item : store.snapshot()) {
+            if (!"idle".equals(item.status)) continue;
+            if (!"m3u8".equals(item.kind) && !"mp4".equals(item.kind) && !"flv".equals(item.kind)) continue;
+            enrich(item);
+        }
+    }
+
+    private Map<String, String> buildPlaybackHeaders(MediaItem item) {
+        Map<String, String> captured = new LinkedHashMap<>();
+        captured.putAll(item.requestHeaders);
+        Map<String, String> remembered = store.requestHeadersFor(item.url);
+        for (Map.Entry<String, String> entry : remembered.entrySet()) {
+            if (!captured.containsKey(entry.getKey())) captured.put(entry.getKey(), entry.getValue());
+        }
+        if (!captured.containsKey("Cookie")) {
+            try {
+                String cookie = CookieManager.getInstance().getCookie(item.url);
+                if (cookie != null && !cookie.isEmpty()) captured.put("Cookie", cookie);
+            } catch (Exception ignored) { /* CookieManager 不可用时忽略 */ }
+        }
+        Map<String, String> headers = DlnaCore.playbackHeadersForPage(
+                currentPageUrl.isEmpty() ? item.pageUrl : currentPageUrl, captured);
+        if (!headers.containsKey("User-Agent") && webView != null) {
+            headers.put("User-Agent", webView.getSettings().getUserAgentString());
+        }
+        return headers;
+    }
+
+    private void enrich(final MediaItem item) {
+        if (!"idle".equals(item.status)) return;
+        item.status = "loading";
+        item.loadingStartedAt = System.currentTimeMillis();
+        final String itemId = item.id;
+        final String kind = item.kind;
+        final String url = item.url;
+        final Map<String, String> headers = buildPlaybackHeaders(item);
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                String status = "ready";
+                String error = null;
+                MediaProbe.M3u8Info m3u8Info = null;
+                MediaProbe.Mp4Info mp4Info = null;
+                MediaProbe.FlvInfo flvInfo = null;
+                try {
+                    if ("m3u8".equals(kind)) {
+                        m3u8Info = MediaProbe.getM3u8Info(url, DlnaClient.textFetcher(headers));
+                    } else if ("mp4".equals(kind)) {
+                        mp4Info = MediaProbe.getMp4Duration(url, DlnaClient.rangeFetcher(headers));
+                    } else if ("flv".equals(kind)) {
+                        flvInfo = MediaProbe.getFlvInfo(url, DlnaClient.limitedFetcher(headers));
+                    }
+                } catch (Exception e) {
+                    status = "error";
+                    error = friendlyError(e);
+                }
+                final String finalStatus = status;
+                final String finalError = error;
+                final MediaProbe.M3u8Info finalM3u8 = m3u8Info;
+                final MediaProbe.Mp4Info finalMp4 = mp4Info;
+                final MediaProbe.FlvInfo finalFlv = flvInfo;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        applyEnrichment(itemId, finalStatus, finalError, finalM3u8, finalMp4, finalFlv);
+                    }
+                });
+            }
+        });
+    }
+
+    private static String friendlyError(Exception error) {
+        String message = error == null ? "未知错误" : String.valueOf(error.getMessage());
+        if (message.startsWith("HTTP 403")) return message + "（可能需要登录或请求头受限）";
+        if (message.startsWith("HTTP 404")) return message + "（地址可能已失效）";
+        if (error instanceof java.net.SocketTimeoutException) return "元数据读取超时";
+        return message;
+    }
+
+    private void applyEnrichment(String itemId, String status, String error,
+                                 MediaProbe.M3u8Info m3u8Info, MediaProbe.Mp4Info mp4Info, MediaProbe.FlvInfo flvInfo) {
+        MediaItem item = store.getById(itemId);
+        if (item == null) return;
+        item.status = status;
+        item.error = error;
+        if (m3u8Info != null) {
+            item.duration = m3u8Info.duration;
+            item.streamType = m3u8Info.streamType;
+            Set<String> groups = new LinkedHashSet<>();
+            for (String segment : m3u8Info.segments) {
+                try { groups.add(MediaCore.streamGroupKey(segment)); } catch (RuntimeException ignored) { /* 非法地址 */ }
+            }
+            item.hlsChildGroups = new ArrayList<>(groups);
+            Set<String> playlists = new LinkedHashSet<>();
+            for (String child : m3u8Info.childPlaylists) {
+                try { playlists.add(MediaCore.playlistKey(child)); } catch (RuntimeException ignored) { /* 非法地址 */ }
+            }
+            item.hlsChildPlaylists = new ArrayList<>(playlists);
+            store.registerHlsManifestChildren(m3u8Info.segments);
+            store.registerHlsChildPlaylists(item, m3u8Info.childPlaylists);
+        }
+        if (mp4Info != null) {
+            item.duration = mp4Info.duration;
+            item.bytesRead = mp4Info.bytesRead;
+            item.streamType = "vod";
+        }
+        if (flvInfo != null) {
+            item.duration = flvInfo.duration;
+            item.bytesRead = flvInfo.bytesRead;
+            item.streamType = flvInfo.streamType;
+        }
+        refreshMediaUi();
+    }
+
+    // ---------------------------------------------------------------------
+    // 投屏
+    // ---------------------------------------------------------------------
+
+    private DlnaDevice findDevice(String deviceId) {
+        if (deviceId == null) return null;
+        for (DlnaDevice device : devices) if (deviceId.equals(device.id)) return device;
+        return null;
+    }
+
+    private void performCast(final MediaItem item, final DlnaDevice device, final TextView button) {
+        final MediaItem playback = store.pairedPlaybackItem(item);
+        if (playback == null) return;
+        final Map<String, String> headers = buildPlaybackHeaders(playback);
+        if (button != null) {
+            button.setEnabled(false);
+            button.setText("连接中…");
+        }
+        autoCastInFlight = true;
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                String error = null;
+                try {
+                    DlnaClient.cast(device, playback.url, playback.audioUrl, playback.kind, playback.domain, headers);
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                }
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        autoCastInFlight = false;
+                        if (finalError != null) {
+                            if (button != null) {
+                                button.setEnabled(true);
+                                button.setText("重试");
+                            }
+                            deviceStatus.setText(finalError);
+                            toast("投屏失败", finalError, true);
+                            return;
+                        }
+                        if (button != null) {
+                            button.setEnabled(true);
+                            button.setText("已投屏");
+                        }
+                        onCastSuccess(device, playback);
+                    }
+                });
+            }
+        });
+    }
+
+    private void onCastSuccess(DlnaDevice device, MediaItem playback) {
+        connectedIds.add(device.id);
+        prefs.saveConnectedDeviceIds(connectedIds);
+        if (prefs.isRememberDevice()) {
+            selectedDeviceId = device.id;
+            prefs.setSelectedDeviceId(device.id);
+        }
+        autoCastSessionPage = currentPageUrl;
+        autoCastSessionMedia = playback.url;
+        refreshDeviceUi();
+        toast("已发送到设备", "DLNA 播放指令已发送 · " + device.name, false);
+        startCastingSession(device, playback);
+    }
+
+    private void startCastingSession(DlnaDevice device, MediaItem playback) {
+        castingActive = true;
+        castingDevice = device;
+        castingMediaUrl = playback.url;
+        castingDuration = playback.duration;
+        positionFailures = 0;
+        lastSeekAt = 0;
+        castBar.setVisibility(View.VISIBLE);
+        castSeek.setMax(1000);
+        castSeek.setProgress(0);
+        castInfo.setText("正在连接 " + device.name + " …");
+        btnDevices.setText("投屏中: " + device.name);
+        handler.removeCallbacks(positionPoller);
+        handler.postDelayed(positionPoller, 1500);
+    }
+
+    private final Runnable positionPoller = new Runnable() {
+        @Override public void run() {
+            if (!castingActive || castingDevice == null) return;
+            final DlnaDevice device = castingDevice;
+            ioPool.execute(new Runnable() {
+                @Override public void run() {
+                    double[] position = null;
+                    String error = null;
+                    try {
+                        position = DlnaClient.position(device);
+                    } catch (Exception e) {
+                        error = e.getMessage();
+                    }
+                    final double[] finalPosition = position;
+                    final String finalError = error;
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            if (!castingActive || castingDevice != device) return;
+                            if (finalPosition == null) {
+                                positionFailures++;
+                                if (positionFailures >= 3) {
+                                    castingActive = false;
+                                    castInfo.setText("设备无响应，已停止同步" + (finalError == null ? "" : "：" + finalError));
+                                    toast("投屏同步中断", "设备未响应进度查询", true);
+                                    return;
+                                }
+                            } else {
+                                positionFailures = 0;
+                                double pos = Math.max(0, finalPosition[0]);
+                                double duration = finalPosition[1] > 0 ? finalPosition[1] : (castingDuration == null ? 0 : castingDuration);
+                                if (duration > 0) {
+                                    castingDuration = duration;
+                                    if (!userDraggingSeek && System.currentTimeMillis() - lastSeekAt > 2500) {
+                                        castSeek.setProgress((int) Math.min(1000, Math.max(0, Math.round(pos / duration * 1000))));
+                                    }
+                                    castInfo.setText(device.name + " · " + MediaCore.formatDuration(pos) + " / " + MediaCore.formatDuration(duration));
+                                } else {
+                                    castInfo.setText(device.name + " · " + MediaCore.formatDuration(pos));
+                                }
+                            }
+                            handler.postDelayed(positionPoller, 4000);
+                        }
+                    });
+                }
+            });
+        }
+    };
+
+    private void seekCasting(final double seconds) {
+        if (castingDevice == null) return;
+        final DlnaDevice device = castingDevice;
+        lastSeekAt = System.currentTimeMillis();
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                String error = null;
+                try {
+                    DlnaClient.seek(device, seconds);
+                } catch (Exception e) {
+                    error = e.getMessage();
+                }
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (finalError == null) toast("已跳转", MediaCore.formatDuration(seconds), false);
+                        else toast("快进失败", finalError, true);
+                    }
+                });
+            }
+        });
+    }
+
+    private void stopCasting(boolean sendStop) {
+        final DlnaDevice device = castingDevice;
+        castingActive = false;
+        castingDevice = null;
+        castingMediaUrl = "";
+        castingDuration = null;
+        autoCastSessionPage = "";
+        autoCastSessionMedia = "";
+        handler.removeCallbacks(positionPoller);
+        castBar.setVisibility(View.GONE);
+        refreshDeviceUi();
+        if (sendStop && device != null) {
+            ioPool.execute(new Runnable() {
+                @Override public void run() {
+                    try { DlnaClient.stop(device); } catch (Exception ignored) { /* 设备可能已停止 */ }
+                }
+            });
+            toast("已停止投屏", device.name, false);
+        }
+    }
+
+    private final Runnable autoCastRunnable = new Runnable() {
+        @Override public void run() {
+            if (!prefs.isAutoCastNext() || autoCastInFlight) return;
+            DlnaDevice device = findDevice(selectedDeviceId);
+            if (device == null) return;
+            MediaItem latest = null;
+            for (MediaItem item : store.snapshot()) {
+                if ("m3u8".equals(item.kind) || "mp4".equals(item.kind) || "flv".equals(item.kind) || "youtube".equals(item.kind)) {
+                    latest = item;
+                    break;
+                }
+            }
+            if (latest == null) return;
+            if (latest.pageUrl != null && !latest.pageUrl.isEmpty() && !latest.pageUrl.equals(currentPageUrl)) return;
+            if (castingActive && latest.url.equals(castingMediaUrl)) return;
+            if (currentPageUrl.equals(autoCastSessionPage) && latest.url.equals(autoCastSessionMedia)) return;
+            performCast(latest, device, null);
+        }
+    };
+
+    private void scheduleAutoCast() {
+        if (!prefs.isAutoCastNext() || selectedDeviceId == null) return;
+        handler.removeCallbacks(autoCastRunnable);
+        handler.postDelayed(autoCastRunnable, 800);
+    }
+
+    // ---------------------------------------------------------------------
+    // 设备搜索 / 手动添加 / 管理
+    // ---------------------------------------------------------------------
+
+    private void refreshDeviceUi() {
+        if (selectedDeviceId != null && findDevice(selectedDeviceId) == null) selectedDeviceId = null;
+        deviceAdapter.setState(devices, selectedDeviceId, connectedIds);
+        deviceEmpty.setVisibility(devices.isEmpty() ? View.VISIBLE : View.GONE);
+        deviceList.setVisibility(devices.isEmpty() ? View.GONE : View.VISIBLE);
+        rememberDevice.setChecked(prefs.isRememberDevice());
+        autoCastNext.setChecked(prefs.isAutoCastNext());
+        if (castingActive && castingDevice != null) {
+            btnDevices.setText("投屏中: " + castingDevice.name);
+        } else {
+            DlnaDevice selected = findDevice(selectedDeviceId);
+            btnDevices.setText(selected == null ? "设备: 未选择" : "设备: " + selected.name);
+        }
+    }
+
+    private void refreshDevices() {
+        btnRefresh.setEnabled(false);
+        btnRefresh.setText("搜索中…");
+        deviceStatus.setText("正在搜索局域网设备…");
+        final StringBuilder logs = new StringBuilder();
+        logs.append('[').append(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis())).append("] 开始 SSDP 搜索\n");
+        logText.setText(logs.toString());
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                List<DlnaDevice> found = new ArrayList<>();
+                String error = null;
+                try {
+                    found = DlnaClient.discover(new DlnaClient.LogSink() {
+                        @Override public void log(String line) {
+                            synchronized (logs) { logs.append(line).append('\n'); }
+                        }
+                    });
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                }
+                final List<DlnaDevice> finalFound = found;
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        btnRefresh.setEnabled(true);
+                        btnRefresh.setText("刷新搜索");
+                        String logString;
+                        synchronized (logs) { logString = logs.toString(); }
+                        logText.setText(logString);
+                        if (finalError != null) {
+                            deviceStatus.setText("搜索失败：" + finalError);
+                            toast("搜索失败", finalError, true);
+                            return;
+                        }
+                        LinkedHashMap<String, DlnaDevice> merged = new LinkedHashMap<>();
+                        for (DlnaDevice device : devices) merged.put(device.id, device);
+                        for (DlnaDevice device : finalFound) {
+                            DlnaDevice old = merged.get(device.id);
+                            if (old != null && old.manual) device.manual = true;
+                            merged.put(device.id, device);
+                        }
+                        devices = new ArrayList<>(merged.values());
+                        prefs.saveDevices(devices);
+                        refreshDeviceUi();
+                        deviceStatus.setText("搜索完成 · " + devices.size() + " 个设备");
+                        boolean none = finalFound.isEmpty();
+                        toast("搜索完成", none ? "未发现可用设备，请确认设备位于同一局域网（也可手动添加）" : "发现 " + finalFound.size() + " 个可用的 DLNA 设备", none);
+                    }
+                });
+            }
+        });
+    }
+
+    private void addManualDevice() {
+        final String name = deviceName.getText() == null ? "" : deviceName.getText().toString().trim();
+        final String address = deviceUrl.getText() == null ? "" : deviceUrl.getText().toString().trim();
+        if (address.isEmpty()) {
+            toast("无法添加", "请输入设备描述地址或 AVTransport Control URL", true);
+            return;
+        }
+        btnAddDevice.setEnabled(false);
+        btnAddDevice.setText("解析中…");
+        deviceStatus.setText("正在解析设备描述…");
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                DlnaDevice resolved = null;
+                String error = null;
+                try {
+                    resolved = DlnaClient.resolveManualDevice(name, address);
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                }
+                final DlnaDevice finalDevice = resolved;
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        btnAddDevice.setEnabled(true);
+                        btnAddDevice.setText("添加");
+                        if (finalError != null || finalDevice == null) {
+                            deviceStatus.setText(finalError == null ? "添加失败" : finalError);
+                            toast("添加失败", finalError == null ? "设备地址无效" : finalError, true);
+                            return;
+                        }
+                        List<DlnaDevice> next = new ArrayList<>();
+                        for (DlnaDevice device : devices) {
+                            if (device.id.equals(finalDevice.id) || device.controlURL.equals(finalDevice.controlURL)) continue;
+                            next.add(device);
+                        }
+                        next.add(finalDevice);
+                        devices = next;
+                        prefs.saveDevices(devices);
+                        refreshDeviceUi();
+                        manualForm.setVisibility(View.GONE);
+                        btnToggleManual.setText("手动添加设备 ▾");
+                        deviceName.setText("");
+                        deviceUrl.setText("");
+                        deviceStatus.setText("已添加 · " + finalDevice.name);
+                        toast("设备已添加", finalDevice.controlURL, false);
+                    }
+                });
+            }
+        });
+    }
+
+    private void toast(String title, String message, boolean warning) {
+        String text = message == null || message.isEmpty() ? title : title + "：" + message;
+        Toast.makeText(this, text, warning ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+    }
+}
