@@ -507,4 +507,14 @@
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
+
+    <!-- 网页视频全屏容器：由 WebChromeClient.onShowCustomView 放入视频视图 -->
+    <FrameLayout
+        android:id="@+id/fullscreen_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
 </FrameLayout>

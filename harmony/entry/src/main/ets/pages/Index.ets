@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -124,6 +125,7 @@ struct Index {
   @State detectEnabled: boolean = true;
   @State adBlockEnabled: boolean = true;
   @State adBlockedCount: number = 0;
+  @State isFullScreen: boolean = false;
 
   @State items: MediaItem[] = [];
   @State devices: DlnaDevice[] = [];
@@ -167,6 +169,7 @@ struct Index {
   private autoCastInFlight: boolean = false;
   private autoCastSessionPage: string = '';
   private autoCastSessionMedia: string = '';
+  private exitFullScreenAction: (() => void) | null = null;
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
@@ -213,6 +216,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.isFullScreen) {
+      this.exitFullScreen();
+      return true;
+    }
     if (this.sheetOpen) {
       this.sheetOpen = false;
       return true;
@@ -226,6 +233,78 @@ struct Index {
       // 忽略
     }
     return false;
+  }
+
+  // -------------------------------------------------------------------
+  // 网页视频全屏（ArkWeb onFullScreenEnter / onFullScreenExit）
+  // -------------------------------------------------------------------
+
+  /** 网页进入全屏：隐藏应用自身的地址栏与底栏，并让主窗口进入沉浸式横屏。 */
+  private enterFullScreen(exitAction: () => void): void {
+    this.exitFullScreenAction = exitAction;
+    this.sheetOpen = false;
+    this.isFullScreen = true;
+    this.updateWindowForFullScreen(true);
+  }
+
+  /** 退出全屏（返回键或网页自身退出）：恢复应用界面、系统栏与屏幕方向。 */
+  private leaveFullScreen(): void {
+    if (!this.isFullScreen) return;
+    this.isFullScreen = false;
+    this.exitFullScreenAction = null;
+    this.updateWindowForFullScreen(false);
+  }
+
+  private exitFullScreen(): void {
+    const action: (() => void) | null = this.exitFullScreenAction;
+    if (action !== null) {
+      try {
+        action();
+      } catch (e) {
+        // 页面可能已退出全屏
+      }
+    }
+    this.leaveFullScreen();
+  }
+
+  private async updateWindowForFullScreen(fullscreen: boolean): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const mainWindow: window.Window = await window.getLastWindow(context);
+      if (fullscreen) {
+        await mainWindow.setWindowLayoutFullScreen(true);
+        await mainWindow.setSpecificSystemBarEnabled('status', false).catch(() => {
+          // 部分设备不支持单独控制系统栏
+        });
+        await mainWindow.setSpecificSystemBarEnabled('navigation', false).catch(() => {
+          // 部分设备不支持单独控制系统栏
+        });
+        await mainWindow.setSpecificSystemBarEnabled('navigationIndicator', false).catch(() => {
+          // 部分设备不支持单独控制系统栏
+        });
+        await mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {
+          // 部分设备不支持强制横屏
+        });
+      } else {
+        await mainWindow.setPreferredOrientation(window.Orientation.UNSPECIFIED).catch(() => {
+          // 忽略恢复方向失败
+        });
+        await mainWindow.setSpecificSystemBarEnabled('status', true).catch(() => {
+          // 忽略恢复系统栏失败
+        });
+        await mainWindow.setSpecificSystemBarEnabled('navigation', true).catch(() => {
+          // 忽略恢复系统栏失败
+        });
+        await mainWindow.setSpecificSystemBarEnabled('navigationIndicator', true).catch(() => {
+          // 忽略恢复系统栏失败
+        });
+        await mainWindow.setWindowLayoutFullScreen(false).catch(() => {
+          // 忽略恢复布局失败
+        });
+      }
+    } catch (e) {
+      // 窗口状态切换失败时仍保留界面层级的全屏布局
+    }
   }
 
   // -------------------------------------------------------------------
@@ -1228,13 +1307,16 @@ struct Index {
         }
         .width('100%').height(52).backgroundColor('#FFFFFF').padding({ left: 4, right: 4 })
         .alignItems(VerticalAlign.Center)
+        .visibility(this.isFullScreen ? Visibility.None : Visibility.Visible)
 
         Progress({ value: this.progress, total: 100, type: ProgressType.Linear })
           .width('100%').height(2).color(COLOR_PRIMARY)
+          .visibility(this.isFullScreen ? Visibility.None : Visibility.Visible)
 
         // 内置浏览器
         Web({ src: $rawfile('home.html'), controller: this.webController })
-          .width('100%').layoutWeight(1).backgroundColor('#FFFFFF')
+          .width('100%').layoutWeight(1)
+          .backgroundColor(this.isFullScreen ? '#000000' : '#FFFFFF')
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .databaseAccess(true)
@@ -1253,6 +1335,15 @@ struct Index {
             } catch (e) {
               this.userAgent = '';
             }
+          })
+          .onFullScreenEnter((event) => {
+            const handler = event.handler;
+            this.enterFullScreen(() => {
+              handler.exitFullScreen();
+            });
+          })
+          .onFullScreenExit(() => {
+            this.leaveFullScreen();
           })
           .onPageBegin((event) => {
             this.progress = 5;
@@ -1325,6 +1416,7 @@ struct Index {
               })
           }
           .width('100%').backgroundColor('#EAF4FF').padding({ left: 12, right: 12, top: 6, bottom: 2 })
+          .visibility(this.isFullScreen ? Visibility.None : Visibility.Visible)
         }
 
         // 底部栏
@@ -1367,6 +1459,7 @@ struct Index {
         }
         .width('100%').height(52).backgroundColor('#FFFFFF').padding({ left: 8, right: 8 })
         .alignItems(VerticalAlign.Center)
+        .visibility(this.isFullScreen ? Visibility.None : Visibility.Visible)
       }
       .width('100%').height('100%').backgroundColor(COLOR_BG)
 

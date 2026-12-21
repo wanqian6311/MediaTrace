@@ -7,6 +7,7 @@
 ## 相对上游的修改
 
 - 新增安卓端应用：WebView 内置浏览器 + 请求拦截 / 注入脚本媒体发现 + SSDP / SOAP DLNA 投屏 + 底部控制条。
+- 新增网页视频全屏：`MainActivity` 的 `MtChromeClient` 实现 `onShowCustomView` / `onHideCustomView`，全屏时把视频视图放入 `fullscreen_container`，隐藏系统栏并切到横屏，返回键或播放器退出全屏时恢复。
 - 新增应用内广告拦截（`AdBlocker.java` + `assets/adblock.txt`，AdGuard / ABP 规则子集）。
 - 新增首页可手动编辑的“常用网站”（默认仅保留 VidHub <https://vidhub1.cc/>，可手动添加）、自动记录的“观看记录”与“投屏记录”（视频名称可手动修改，支持打开观看 / 一键投屏 / 改名 / 删除 / 清空，本地持久化）。
 - 新增不依赖 Gradle 的 APK 构建脚本、固定调试签名、版本号管理与 JVM 单元测试。
@@ -15,6 +16,7 @@
 ## 功能
 
 - **内置浏览器**：地址栏（输入网址或搜索内容）、前进 / 后退 / 刷新 / 首页、进度条、JS 弹窗处理；可在应用内直接打开视频网页观看与投屏。
+- **网页视频全屏**：网页播放器点全屏按钮触发 `WebChromeClient.onShowCustomView`，视频铺满屏幕并自动横屏、隐藏系统栏与屏幕常亮；按返回键或播放器退出全屏按钮（`onHideCustomView`）恢复界面与方向。
 - **常用网站**：首页“常用网站”默认仅保留 **VidHub（<https://vidhub1.cc/>）**，点“编辑”可手动添加、修改、删除、恢复默认（网址自动补全 `https://` 并校验，最多 30 个）；`UserData.java` 负责规范化与去重，`Prefs.java` 以 JSON 持久化（旧版本默认 6 个站点自动迁移为仅 VidHub），`MainActivity` 通过 `window.MT.setState` 同步到首页。
 - **观看记录**：在应用内播放视频（`inject.js` 监听 `playing` 事件上报 `VIDEO_PLAYING`，并上报 `PAGE_TITLE` 页面标题）或投屏成功后自动记录页面地址、**视频名称**、类型、时长与时间；首页“观看记录”位于常用网站下方，可**打开观看**、**改名**、删除单条或清空（同一页面只保留最新一条，最多 30 条，手动改过的名称不会被覆盖）。
 - **投屏记录**：每次投屏成功自动记录媒体地址、**视频名称**、类型、时长、请求头与设备；首页“投屏记录”位于观看记录下方，可**一键投屏**到当前选择的设备、**改名**、删除单条或清空（同一地址只保留最新一条，最多 30 条）。
@@ -124,7 +126,7 @@ cd android
 ## 验证状态
 
 - 已在本机与 GitHub Actions（ubuntu-latest，JDK 17，Android SDK `platforms;android-34` + `build-tools;35.0.0`）用 Android SDK 工具链完成 `aapt2` 编译、`javac` 编译、`d8` 生成 DEX、`zipalign`、`apksigner` 签名，`aapt2 dump badging` 确认包名 `com.mediatrace.mobile`、启动 Activity、权限与资源（`assets/inject.js`、`assets/home.html`、`assets/adblock.txt`）均正确。
-- 核心库 201 项 JVM 断言全部通过（含 `AdBlocker` 与内置 `adblock.txt` 规则校验、`UserData` 常用网站 / 观看记录 / 投屏记录逻辑、视频名称修改及默认站点与首页一致性）；`inject.js` 在 Node 沙箱中通过 `tests/inject_test.js`（15 项断言）验证了资源计时、DOM 扫描、fetch/XHR 钩子、页面标题与播放上报、去重、重复注入守卫与双端资源（`inject.js`、`home.html`、`adblock.txt`）一致性；首页交互通过 `tests/home_test.js`（117 项断言）在模拟 DOM 中验证了常用网站编辑、观看记录打开 / 改名 / 删除 / 清空、投屏记录一键投屏 / 改名 / 删除 / 清空与桥消息一致性。
+- 核心库 201 项 JVM 断言全部通过（含 `AdBlocker` 与内置 `adblock.txt` 规则校验、`UserData` 常用网站 / 观看记录 / 投屏记录逻辑、视频名称修改及默认站点与首页一致性）；`inject.js` 在 Node 沙箱中通过 `tests/inject_test.js`（15 项断言）验证了资源计时、DOM 扫描、fetch/XHR 钩子、页面标题与播放上报、去重、重复注入守卫与双端资源（`inject.js`、`home.html`、`adblock.txt`）一致性；首页交互通过 `tests/home_test.js`（125 项断言）在模拟 DOM 中验证了常用网站编辑、观看记录打开 / 改名 / 删除 / 清空、投屏记录一键投屏 / 改名 / 删除 / 清空与桥消息一致性。
 - **未在真机或模拟器上实际运行**（本机未安装模拟器系统镜像），WebView 版本差异、具体网站兼容性需以真机为准。
 
 ## 已知限制

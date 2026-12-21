@@ -374,4 +374,15 @@ ok('harmony renames cast record', harmonyIndex.includes('UserData.renameCast('))
 ok('android renames watch record', androidMain.includes('UserData.renameWatch('));
 ok('harmony renames watch record', harmonyIndex.includes('UserData.renameWatch('));
 
+// ---- 网页视频全屏：安卓 WebChromeClient 回调与鸿蒙 ArkWeb 全屏事件 ----
+const androidLayout = fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/layout/activity_main.xml'), 'utf8');
+ok('android overrides onShowCustomView', androidMain.includes('public void onShowCustomView(View view, CustomViewCallback callback)'));
+ok('android overrides onHideCustomView', androidMain.includes('public void onHideCustomView()'));
+ok('android has fullscreen container', androidLayout.includes('android:id="@+id/fullscreen_container"'));
+ok('android back exits fullscreen', androidMain.includes('if (fullscreenView != null) { exitFullscreen(); return; }'));
+ok('harmony listens fullscreen enter', harmonyIndex.includes('.onFullScreenEnter((event) => {'));
+ok('harmony listens fullscreen exit', harmonyIndex.includes('.onFullScreenExit(() => {'));
+ok('harmony exits fullscreen via handler', harmonyIndex.includes('handler.exitFullScreen()'));
+ok('harmony hides bars in fullscreen', harmonyIndex.includes('this.isFullScreen ? Visibility.None : Visibility.Visible'));
+
 console.log('home tests: passed=' + passed + (process.exitCode ? ' (with failures)' : ' failed=0'));

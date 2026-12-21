@@ -5,14 +5,20 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
@@ -108,6 +114,10 @@ public class MainActivity extends Activity {
     private ListView deviceList;
     private Switch adBlockSwitch;
     private TextView adBlockStatus;
+    private FrameLayout fullscreenContainer;
+    private View fullscreenView;
+    private WebChromeClient.CustomViewCallback fullscreenCallback;
+    private int orientationBeforeFullscreen = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
 
     private MediaAdapter mediaAdapter;
     private DeviceAdapter deviceAdapter;
@@ -220,6 +230,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (fullscreenView != null) { exitFullscreen(); return; }
         if (sheetOpen) { closeSheet(); return; }
         if (webView != null && webView.canGoBack()) { webView.goBack(); return; }
         super.onBackPressed();
@@ -271,6 +282,7 @@ public class MainActivity extends Activity {
         deviceList = (ListView) findViewById(R.id.device_list);
         adBlockSwitch = (Switch) findViewById(R.id.adblock_switch);
         adBlockStatus = (TextView) findViewById(R.id.adblock_status);
+        fullscreenContainer = (FrameLayout) findViewById(R.id.fullscreen_container);
     }
 
     private void setupListeners() {
@@ -510,6 +522,83 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new Bridge(), "MediaTrace");
         webView.setWebViewClient(new MtWebViewClient());
         webView.setWebChromeClient(new MtChromeClient());
+    }
+
+    // ---------------------------------------------------------------------
+    // 网页视频全屏（WebChromeClient.onShowCustomView / onHideCustomView）
+    // ---------------------------------------------------------------------
+
+    /** 网页请求全屏时调用：把 WebView 提供的视频视图放进全屏容器，并隐藏系统栏、切到横屏。 */
+    private void enterFullscreen(View view, WebChromeClient.CustomViewCallback callback) {
+        if (view == null) return;
+        if (fullscreenView != null) {
+            if (callback != null) {
+                try { callback.onCustomViewHidden(); } catch (Exception ignored) { /* 忽略重复请求 */ }
+            }
+            return;
+        }
+        fullscreenView = view;
+        fullscreenCallback = callback;
+        orientationBeforeFullscreen = getRequestedOrientation();
+        if (sheetOpen) closeSheet();
+        fullscreenContainer.removeAllViews();
+        fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        fullscreenContainer.setVisibility(View.VISIBLE);
+        applyFullscreenWindow(true);
+    }
+
+    /** 退出全屏：移除视频视图并恢复系统栏、状态栏与屏幕方向。 */
+    private void exitFullscreen() {
+        if (fullscreenView == null) return;
+        View view = fullscreenView;
+        WebChromeClient.CustomViewCallback callback = fullscreenCallback;
+        fullscreenView = null;
+        fullscreenCallback = null;
+        fullscreenContainer.removeView(view);
+        fullscreenContainer.setVisibility(View.GONE);
+        applyFullscreenWindow(false);
+        if (callback != null) {
+            try { callback.onCustomViewHidden(); } catch (Exception ignored) { /* 页面可能已退出全屏 */ }
+        }
+    }
+
+    private void applyFullscreenWindow(boolean fullscreen) {
+        Window window = getWindow();
+        if (window == null) return;
+        if (fullscreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false);
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.systemBars());
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                window.getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            }
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.show(WindowInsets.Type.systemBars());
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_DEFAULT);
+                }
+                window.setDecorFitsSystemWindows(true);
+            } else {
+                window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            }
+            try { setRequestedOrientation(orientationBeforeFullscreen); } catch (Exception ignored) { /* 恢复方向失败不影响使用 */ }
+        }
     }
 
     private class Bridge {
@@ -821,6 +910,24 @@ public class MainActivity extends Activity {
     }
 
     private class MtChromeClient extends WebChromeClient {
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            enterFullscreen(view, callback);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            // 网页自身退出全屏（播放器退出按钮、视频结束、页面跳转）时 WebView 会回调这里；
+            // 此时不再回调 onCustomViewHidden，避免与退出流程互相触发。
+            if (fullscreenView == null) return;
+            View view = fullscreenView;
+            fullscreenView = null;
+            fullscreenCallback = null;
+            fullscreenContainer.removeView(view);
+            fullscreenContainer.setVisibility(View.GONE);
+            applyFullscreenWindow(false);
+        }
+
         @Override
         public void onReceivedTitle(WebView view, String title) {
             super.onReceivedTitle(view, title);
