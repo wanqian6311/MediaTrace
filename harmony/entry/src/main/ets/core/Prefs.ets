@@ -1,6 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { DlnaDevice } from './DlnaCore';
+import { CastRecord, FavoriteSite, UserData } from './UserData';
 
 interface DeviceJson {
   id: string;
@@ -9,6 +10,28 @@ interface DeviceJson {
   controlURL: string;
   host: string;
   manual: boolean;
+}
+
+interface SiteJson {
+  name?: string;
+  url?: string;
+}
+
+interface HeaderJson {
+  key?: string;
+  value?: string;
+}
+
+interface CastRecordJson {
+  url?: string;
+  audioUrl?: string;
+  kind?: string;
+  domain?: string;
+  pageUrl?: string;
+  duration?: number | null;
+  deviceName?: string;
+  castAt?: number;
+  headers?: HeaderJson[];
 }
 
 /** 设置与设备列表的本地持久化（对应扩展 storage.local 中的 dlna* 设置）。 */
@@ -150,5 +173,86 @@ export class Prefs {
 
   saveConnectedDeviceIds(ids: string[]): void {
     this.put('dlnaConnectedDeviceIds', JSON.stringify(ids));
+  }
+
+  // ---------------------------------------------------------------------
+  // 首页常用网站与投屏记录（对应安卓 Prefs.java 的同名方法）
+  // ---------------------------------------------------------------------
+
+  /** 读取常用网站；从未保存过或数据损坏时返回默认站点列表（保存空列表则返回空列表）。 */
+  getSites(): FavoriteSite[] {
+    const raw: string = this.getString('favoriteSites', '');
+    if (raw.length === 0) return UserData.defaultSites();
+    try {
+      const list = JSON.parse(raw) as SiteJson[];
+      const sites: FavoriteSite[] = [];
+      for (const item of list) {
+        sites.push(new FavoriteSite(item.name !== undefined ? item.name : '', item.url !== undefined ? item.url : ''));
+      }
+      return UserData.normalizeSites(sites);
+    } catch (e) {
+      return UserData.defaultSites();
+    }
+  }
+
+  saveSites(sites: FavoriteSite[]): void {
+    const list: SiteJson[] = [];
+    for (const site of UserData.normalizeSites(sites)) {
+      list.push({ name: site.name, url: site.url });
+    }
+    this.put('favoriteSites', JSON.stringify(list));
+  }
+
+  getCastHistory(): CastRecord[] {
+    const raw: string = this.getString('castHistory', '');
+    if (raw.length === 0) return [];
+    try {
+      const list = JSON.parse(raw) as CastRecordJson[];
+      const records: CastRecord[] = [];
+      for (const item of list) {
+        const record = new CastRecord();
+        record.url = item.url !== undefined ? item.url : '';
+        record.audioUrl = item.audioUrl !== undefined ? item.audioUrl : '';
+        record.kind = item.kind !== undefined ? item.kind : '';
+        record.domain = item.domain !== undefined ? item.domain : '';
+        record.pageUrl = item.pageUrl !== undefined ? item.pageUrl : '';
+        record.duration = item.duration !== undefined && item.duration !== null ? item.duration : null;
+        record.deviceName = item.deviceName !== undefined ? item.deviceName : '';
+        record.castAt = item.castAt !== undefined ? item.castAt : 0;
+        if (item.headers !== undefined) {
+          for (const header of item.headers) {
+            const key: string = header.key !== undefined ? header.key : '';
+            const value: string = header.value !== undefined ? header.value : '';
+            if (key.length > 0 && value.length > 0) record.headers.set(key, value);
+          }
+        }
+        records.push(record);
+      }
+      return UserData.normalizeHistory(records);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  saveCastHistory(records: CastRecord[]): void {
+    const list: CastRecordJson[] = [];
+    for (const record of UserData.normalizeHistory(records)) {
+      const headers: HeaderJson[] = [];
+      record.headers.forEach((value: string, key: string) => {
+        headers.push({ key: key, value: value });
+      });
+      list.push({
+        url: record.url,
+        audioUrl: record.audioUrl,
+        kind: record.kind,
+        domain: record.domain,
+        pageUrl: record.pageUrl,
+        duration: record.duration,
+        deviceName: record.deviceName,
+        castAt: record.castAt,
+        headers: headers
+      });
+    }
+    this.put('castHistory', JSON.stringify(list));
   }
 }

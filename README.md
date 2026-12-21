@@ -6,7 +6,30 @@
 
 在手机 / 平板的应用内浏览器中打开视频网页，自动发现当前页面的 **M3U8 · MP4 · FLV · M4S · 网页媒体分片** 地址，并推送到局域网 **DLNA** 设备（电视、投影、播放器）。
 
-> **修改版本声明**：本项目是基于 [MediaTrace](https://github.com/suaptv/MediaTrace)（原作者：Su Plus）开源方法移植的**移动端修改版本**，不是官方原始版本。原项目为浏览器扩展 + Native Host 形态；本仓库只保留安卓与鸿蒙两个端的实现，并沿用原项目的《使用与授权声明》（见文末）。仅限非商业使用，禁止人工智能 / 机器学习数据训练。
+> **修改版本声明**：本项目是基于 [MediaTrace](https://github.com/suaptv/MediaTrace)（原作者：**Su Plus**）开源方法移植的**移动端修改版本**，不是官方原始版本。原项目为浏览器扩展 + Native Host 形态；本仓库只保留安卓与鸿蒙两个端的实现，并沿用原项目的《使用与授权声明》（见文末）。原项目名称、署名与版权归原作者 **Su Plus** 所有；本仓库修改部分同样仅限非商业使用，禁止人工智能 / 机器学习数据训练。
+
+---
+
+## 来源与版权
+
+- **原项目**：MediaTrace — 作者 **Su Plus**，仓库地址 <https://github.com/suaptv/MediaTrace>。原项目形态为 Chrome / Edge 浏览器扩展 + Native Host（SSDP / DLNA 转发），另含 Safari 工程；原项目的名称、源代码、文档、图片与《使用与授权声明》版权归原作者 **Su Plus** 所有。
+- **本仓库**：[wanqian6311/MediaTrace](https://github.com/wanqian6311/MediaTrace)，是使用原项目开源方法实现的**安卓 + 鸿蒙移动端修改版本**，不是官方原始版本，与原作者不存在隶属、合作或背书关系。
+- **版权保留**：本仓库保留了原项目名称、原作者署名、原项目链接与完整的《使用与授权声明》（见文末“使用与授权声明”），并在首页、安卓 / 鸿蒙子目录说明与 Release 说明中注明来源。修改或转载本仓库时，请同样保留上述署名与声明，并明确说明已经过修改。
+
+## 修改内容
+
+本仓库相对上游 MediaTrace 的改动如下：
+
+| 类别 | 修改内容 |
+| --- | --- |
+| 新增安卓端 | `android/`：纯 Java 应用（无 AndroidX / 第三方依赖）。内置 WebView 浏览器、媒体发现、DLNA 投屏与底部控制条；包含清单、资源、固定调试签名与不依赖 Gradle 的构建脚本。 |
+| 新增鸿蒙端 | `harmony/`：HarmonyOS NEXT（API 12 / 5.0.0 及以上）Stage 模型 ArkTS 工程。ArkWeb 内置浏览器 + `onInterceptRequest` 请求捕获 + UDP SSDP 搜索 + HTTP SOAP 投屏。 |
+| 方法移植 | 上游 `background.js` 的 `webRequest` 监听 → 两端请求拦截（`shouldInterceptRequest` / `onInterceptRequest`）；`src/content.js` + `src/adapters/traffic-main.js` → 共用注入脚本 `inject.js`；`src/core/media.js` / `dlna.js` → `MediaCore` / `DlnaCore`；`native-host` 的 SSDP / SOAP → `DlnaClient`；`background.js` 的归组 / 配对 / 清空抑制 → `MediaStore`；`src/popup/*` → 移动端底部面板。 |
+| 新增广告拦截 | 两端内置 `AdBlocker` 引擎与共用规则文件 `adblock.txt`（AdGuard / Adblock Plus 语法子集，165 条）：请求阶段拦截广告 / 追踪请求（主文档与媒体地址永不拦截），并注入 CSS + `MutationObserver` 隐藏广告元素；界面可开关并统计拦截数量。 |
+| 新增常用网站编辑 | 首页“常用网站”默认 6 个视频站点，点击“编辑”可手动**添加、修改、删除、恢复默认**，网址自动补全 `https://` 并校验，最多 30 个，保存在本地。 |
+| 新增投屏记录 | 每次投屏成功自动记录媒体地址、类型、时长、请求头与设备；首页“投屏记录”位于常用网站下方，显示时间、上次投屏设备与当前设备，可**一键投屏**、删除单条或清空（同一地址只保留最新一条，最多 30 条）。 |
+| 移除上游内容 | 移除浏览器扩展（`manifest.json`、`src/`、`background.js` 等）、Safari 工程、Windows Native Host 与安装脚本；这些功能由移动端应用内的浏览器与投屏模块替代。 |
+| 工程化 | 新增 GitHub Actions 自动测试、构建 APK、打包鸿蒙源码并在推送 `v*` 标签时自动发布 Release；新增固定调试签名、`VERSION` 版本管理、核心库单元测试与首页交互沙箱测试。 |
 
 ---
 
@@ -18,6 +41,7 @@ flowchart LR
     B --> C[媒体面板：查看 / 复制 / 投屏]
     C --> D[SSDP 搜索或手动添加 DLNA 设备]
     D --> E[电视播放，底部控制条进度 / 快进 / 停止]
+    C --> F[首页投屏记录：一键投屏]
 ```
 
 - **内置浏览器**：地址栏（网址或搜索词）、前进 / 后退 / 刷新 / 首页、进度条、JS 弹窗处理，首页内置常用视频站点入口。
@@ -25,6 +49,8 @@ flowchart LR
 - **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、解析状态、**投屏**、**复制地址**、**清空**。
 - **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` 或 AVTransport Control URL、记住设备、**下一集投屏**。
 - **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
+- **常用网站**：首页“常用网站”可手动编辑（增删改、恢复默认），本地持久化；修改后自动同步到安卓 / 鸿蒙原生端保存。
+- **投屏记录**：首页“投屏记录”保存成功投屏过的媒体（含地址、类型、时长、请求头与上次设备），点击 **一键投屏** 直接发送到当前选择的设备；支持删除单条与清空。
 - **广告拦截（去广告）**：内置 AdGuard / Adblock Plus 语法子集的精简规则（165 条：广告与追踪域名、通配符路径、通用与站点专用元素隐藏选择器）。请求拦截阶段直接屏蔽广告 / 追踪请求，同时注入 CSS 与 DOM 监听隐藏广告占位元素；安卓与鸿蒙共用同一份规则文件 `adblock.txt`，可在界面开关（默认开启）并查看已拦截数量。
 
 > **不支持 DRM 网页**：只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
@@ -41,11 +67,13 @@ flowchart LR
 
 ## 使用步骤
 
-1. 打开 App，在顶部地址栏输入视频网站地址，或点击首页站点入口，开始播放视频。
-2. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
-3. 首次投屏先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
-4. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 后，页面切集发现新地址会自动投到所选设备。
-5. 去广告：安卓在底部 **媒体 (n)** 面板顶部的 **广告拦截** 开关、鸿蒙在底部栏的 **去广告** 按钮切换（默认开启），面板中显示已拦截的广告请求数量；切换后会刷新当前页面。
+1. 打开 App，在顶部地址栏输入视频网站地址，或点击首页 **常用网站** 入口，开始播放视频。
+2. **编辑常用网站**：在首页“常用网站”卡片右上角点 **编辑**，修改名称 / 网址、点 **删除** 移除、点 **＋ 添加网站** 新增、点 **恢复默认** 还原默认 6 个站点，最后点 **保存**。网址可只填 `bilibili.com` 这类域名（自动补全 `https://`）。
+3. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
+4. 首次投屏先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
+5. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 后，页面切集发现新地址会自动投到所选设备。
+6. **投屏记录一键投屏**：每次投屏成功后会自动记入首页“投屏记录”（位于常用网站下方）。下次在首页确认当前设备（卡片上方会显示“当前设备：xxx”），点击记录右侧的 **一键投屏** 即可再次发送到该设备；未选择设备时会提示并打开设备面板。记录可单条 **删除**，或点 **清空** 后再次确认清空全部。
+7. 去广告：安卓在底部 **媒体 (n)** 面板顶部的 **广告拦截** 开关、鸿蒙在底部栏的 **去广告** 按钮切换（默认开启），面板中显示已拦截的广告请求数量；切换后会刷新当前页面。
 
 ## 仓库结构
 
@@ -54,17 +82,18 @@ flowchart LR
 ├── android/                     # 安卓版（纯 Java，无 AndroidX / 第三方依赖）
 │   ├── app/src/main/            # 清单、Java 源码、assets（inject.js / home.html / adblock.txt）、res 资源
 │   ├── keystore/                # 调试签名（用于 CI 与本地产出签名一致的 APK）
-│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（135 项断言，含 AdBlocker）
+│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（175 项断言，含 AdBlocker、UserData）
 │   ├── tools/build_apk.sh       # 不依赖 Gradle 的 APK 构建脚本
 │   ├── tools/test_core.sh       # 运行核心库单元测试
 │   └── README.md                # 安卓端详细说明
 ├── harmony/                     # 鸿蒙版（Stage 模型 ArkTS，API 12+）
-│   ├── entry/src/main/ets/      # core 核心库（MediaCore / DlnaCore / DlnaClient / MediaStore / Prefs）
+│   ├── entry/src/main/ets/      # core 核心库（MediaCore / DlnaCore / DlnaClient / MediaStore / AdBlocker / UserData / Prefs）
 │   ├── entry/src/main/ets/pages/Index.ets   # 主页面（ArkWeb + 面板 + 投屏控制）
 │   ├── entry/src/main/resources/rawfile/    # inject.js / home.html / adblock.txt（与安卓端保持一致）
-│   ├── tests/                   # 桌面 Node 严格类型检查 + 99 项核心行为测试
+│   ├── tests/                   # 桌面 Node 严格类型检查 + 139 项核心行为测试
 │   └── README.md                # 鸿蒙端详细说明
 ├── tests/inject_test.js         # 共用资源（inject.js / home.html / adblock.txt）的 Node 沙箱与一致性测试
+├── tests/home_test.js           # 首页交互测试（常用网站编辑、投屏记录一键投屏、桥消息与双端一致性）
 ├── .github/workflows/release.yml  # CI：测试 → 打包 APK / 鸿蒙源码包 → 发布 Release
 ├── .github/release-notes.md     # Release 说明模板
 └── VERSION                      # 版本号（安卓 versionName / versionCode 与产物命名唯一来源）
@@ -90,10 +119,13 @@ flowchart LR
 
 ```bash
 # 核心库单元测试（不需要 Android SDK）
-bash android/tools/test_core.sh          # 135 项断言
+bash android/tools/test_core.sh          # 175 项断言
 
 # 注入脚本与双端资源一致性测试（需要 Node.js 18+）
 node tests/inject_test.js                # 13 项断言
+
+# 首页交互测试（常用网站编辑、投屏记录、桥消息一致性）
+node tests/home_test.js                  # 70 项断言
 
 # 构建并签名 APK（不依赖 Gradle；版本号读取根目录 VERSION）
 ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
@@ -102,13 +134,13 @@ ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
 
 - 默认使用仓库内 `android/keystore/mediatrace-debug.jks`（storepass / keypass 均为 `android`，alias `mediatrace`），保证每次构建签名一致、可覆盖安装。
 - 使用自己的签名：`MT_KEYSTORE=/path/to.jks MT_KEYSTORE_PASS=xxx MT_KEY_ALIAS=xxx MT_KEY_PASS=xxx bash android/tools/build_apk.sh`。
-- 版本号：`VERSION` 文件为 `主.次.修订`，`versionName` 取该值，`versionCode` 自动按 `主*10000 + 次*100 + 修订` 计算（如 `1.0.19` → `10019`）；也可用 `VERSION_NAME` / `VERSION_CODE` 临时覆盖。
+- 版本号：`VERSION` 文件为 `主.次.修订`，`versionName` 取该值，`versionCode` 自动按 `主*10000 + 次*100 + 修订` 计算（如 `1.0.20` → `10020`）；也可用 `VERSION_NAME` / `VERSION_CODE` 临时覆盖。
 - 也可以用 Android Studio 打开 `android/` 目录（Gradle 8.7+，AGP 8.5.2）直接运行，`app/build.gradle.kts` 同样读取 `VERSION`。
 
 ### 鸿蒙
 
 ```bash
-# 桌面 Node 测试（严格类型检查 + 99 项核心行为测试，首次运行会安装 typescript）
+# 桌面 Node 测试（严格类型检查 + 139 项核心行为测试，首次运行会安装 typescript）
 bash harmony/tests/run_tests.sh
 ```
 
@@ -120,27 +152,28 @@ bash harmony/tests/run_tests.sh
 
 | 触发 | 行为 |
 | --- | --- |
-| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 135 项测试、注入脚本测试、鸿蒙类型检查与 99 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
-| `push` 标签 `v*`（如 `v1.0.19`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
+| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 175 项测试、注入脚本 13 项测试、首页 70 项测试、鸿蒙类型检查与 139 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
+| `push` 标签 `v*`（如 `v1.0.21`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
 
 **发版流程：**
 
 ```bash
-# 1. 修改根目录 VERSION（例如 1.0.19 → 1.0.20）
+# 1. 修改根目录 VERSION（例如 1.0.20 → 1.0.21）
 # 2. 提交并推送
-git add -A && git commit -m "Release v1.0.20"
+git add -A && git commit -m "Release v1.0.21"
 git push origin main
 # 3. 打标签并推送，触发自动打包与 Release 发布
-git tag v1.0.20
-git push origin v1.0.20
+git tag v1.0.21
+git push origin v1.0.21
 ```
 
 工作流只需要仓库自带的 `GITHUB_TOKEN`（`permissions: contents: write`），无需额外 Secrets。若某个标签的构建失败，修复后删除远端标签并重新推送同一标签即可重新触发。
 
 ## 验证状态
 
-- 安卓：核心库 135 项 JVM 断言（含广告拦截引擎与内置规则校验）、注入脚本 13 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
-- 鸿蒙：6 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，99 项行为测试通过（含广告拦截引擎与生成脚本的模拟 DOM 执行测试）；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
+- 安卓：核心库 175 项 JVM 断言（含广告拦截引擎、内置规则校验、常用网站与投屏记录逻辑）、注入脚本 13 项断言、首页交互 70 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
+- 鸿蒙：7 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，139 项行为测试通过（含广告拦截引擎与生成脚本的模拟 DOM 执行测试、常用网站与投屏记录逻辑）；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
+- 首页 `home.html` 通过 Node 模拟 DOM 验证了常用网站增删改 / 恢复默认 / 非法地址拦截、投屏记录一键投屏 / 失败提示 / 删除 / 二次确认清空，以及首页与安卓 / 鸿蒙桥消息和默认站点的一致性。
 - 详见 [`android/README.md`](android/README.md) 与 [`harmony/README.md`](harmony/README.md) 的“验证状态”与“已知限制”。
 
 ## 常见问题
@@ -156,6 +189,13 @@ git push origin v1.0.20
 - 确认“自动检测”已打开；打开后刷新网页并重新播放；
 - **DRM 加密网页不支持**；Blob/MSE、需要加密授权或使用短时效签名的媒体也可能无法识别、复制或投屏；
 - 移动 UA 下部分站点会返回移动版页面，可通过站点菜单切换桌面版。
+
+### 常用网站与投屏记录
+
+- 常用网站与投屏记录保存在应用本地（安卓 `SharedPreferences`、鸿蒙 `Preferences`），卸载应用或清除应用数据后会被清空。
+- 首页“常用网站”点 **编辑** 可修改：名称可留空（自动使用域名），网址支持省略 `https://`；只接受 `http://` 或 `https://` 地址，非法网址会提示并阻止保存；最多保存 30 个站点。
+- 投屏记录只在投屏成功后写入，同一媒体地址只保留最新一条并置顶，最多 30 条；记录中的媒体地址可能带有短时效签名（如 `token`、`expire`），过期后一键投屏会失败，此时重新在网页播放并投屏即可生成新记录。
+- 记录中的 Referer / Origin / User-Agent 等请求头会一并保存复用，Cookie 在投屏时用应用内当前登录态刷新；**不会**保存或上传到任何服务器。
 
 ### 广告拦截没有生效 / 页面显示异常
 
@@ -190,4 +230,4 @@ MediaTrace 是一个**免费、仅限非商业用途**的源代码项目。在�
 
 ---
 
-<p align="center">原项目 MediaTrace © Su Plus（<a href="https://github.com/suaptv/MediaTrace">suaptv/MediaTrace</a>） · 本仓库为移动端修改版本 · 永久免费 · 允许非商业修改与转载 · 禁止商业使用及 AI 数据训练</p>
+<p align="center">原项目 MediaTrace © Su Plus（<a href="https://github.com/suaptv/MediaTrace">suaptv/MediaTrace</a>） · 本仓库为移动端修改版本（非官方） · 永久免费 · 允许非商业修改与转载 · 禁止商业使用及 AI 数据训练</p>

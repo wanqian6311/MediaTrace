@@ -52,6 +52,9 @@ jobs:
       - name: Run shared inject.js tests
         run: node tests/inject_test.js
 
+      - name: Run home page tests
+        run: node tests/home_test.js
+
       - name: Build signed APK
         run: bash android/tools/build_apk.sh
 

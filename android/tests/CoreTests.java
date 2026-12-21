@@ -1,10 +1,13 @@
 import com.mediatrace.mobile.AdBlocker;
+import com.mediatrace.mobile.CastRecord;
 import com.mediatrace.mobile.DlnaCore;
 import com.mediatrace.mobile.DlnaDevice;
+import com.mediatrace.mobile.FavoriteSite;
 import com.mediatrace.mobile.MediaCore;
 import com.mediatrace.mobile.MediaItem;
 import com.mediatrace.mobile.MediaProbe;
 import com.mediatrace.mobile.MediaStore;
+import com.mediatrace.mobile.UserData;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -71,6 +74,7 @@ public class CoreTests {
         testProbe();
         testStore();
         testAdBlocker();
+        testUserData();
         System.out.println("passed=" + passed + " failed=" + failed);
         if (failed > 0) System.exit(1);
     }
@@ -446,5 +450,116 @@ public class CoreTests {
         check("adblock bundled youtube cosmetic", ytSelectors.contains(".ytp-ad-module") && ytSelectors.contains(".adsbygoogle"));
         check("adblock bundled cosmetic host isolation", !builtIn.cosmeticSelectors("https://www.example.com/").contains(".ytp-ad-module"));
         check("adblock bundled empty page", builtIn.cosmeticScript("").contains(".adsbygoogle"));
+    }
+
+    // ---- 常用网站与投屏记录（UserData） ----
+    private static void testUserData() throws Exception {
+        List<FavoriteSite> defaults = UserData.defaultSites();
+        check("sites default count", defaults.size() == 6);
+        check("sites default first", "哔哩哔哩".equals(defaults.get(0).name) && "https://www.bilibili.com/".equals(defaults.get(0).url));
+        check("sites default last", "YouTube".equals(defaults.get(5).name) && "https://m.youtube.com/".equals(defaults.get(5).url));
+        String home = readFile("app/src/main/assets/home.html");
+        boolean homeHasAll = true;
+        for (FavoriteSite site : defaults) {
+            if (!home.contains("'" + site.url + "'") || !home.contains("'" + site.name + "'")) homeHasAll = false;
+        }
+        check("sites default matches home.html", homeHasAll);
+
+        check("site url add https", "https://bilibili.com".equals(UserData.normalizeSiteUrl("bilibili.com")));
+        check("site url trim", "https://v.qq.com/".equals(UserData.normalizeSiteUrl("  https://v.qq.com/  ")));
+        check("site url protocol relative", "https://example.com/a".equals(UserData.normalizeSiteUrl("//example.com/a")));
+        check("site url localhost", "https://localhost:8080/x".equals(UserData.normalizeSiteUrl("localhost:8080/x")));
+        check("site url keep http", "http://192.168.1.2:8080/".equals(UserData.normalizeSiteUrl("http://192.168.1.2:8080/")));
+        check("site url reject javascript", UserData.normalizeSiteUrl("javascript:alert(1)") == null);
+        check("site url reject ftp", UserData.normalizeSiteUrl("ftp://example.com/a") == null);
+        check("site url reject spaces", UserData.normalizeSiteUrl("not a url") == null);
+        check("site url reject bare word", UserData.normalizeSiteUrl("hello") == null);
+        check("site url reject empty", UserData.normalizeSiteUrl("   ") == null && UserData.normalizeSiteUrl(null) == null);
+        check("site url reject missing host", UserData.normalizeSiteUrl("https://") == null);
+        check("site host strips www", "bilibili.com".equals(UserData.hostOf("https://www.bilibili.com/video/1")));
+        check("site host invalid", "".equals(UserData.hostOf("not-a-url")));
+
+        List<FavoriteSite> raw = new ArrayList<>();
+        raw.add(new FavoriteSite("  我的B站  ", "www.bilibili.com"));
+        raw.add(new FavoriteSite("", "https://www.example.com/path"));
+        raw.add(new FavoriteSite("重复站点", "https://www.bilibili.com"));
+        raw.add(new FavoriteSite("坏链接", "javascript:alert(1)"));
+        raw.add(new FavoriteSite(null, "v.qq.com"));
+        StringBuilder longName = new StringBuilder();
+        for (int i = 0; i < 50; i++) longName.append('站');
+        raw.add(new FavoriteSite(longName.toString(), "https://long.test/"));
+        List<FavoriteSite> normalized = UserData.normalizeSites(raw);
+        check("sites normalize size", normalized.size() == 4);
+        check("sites normalize trims name", "我的B站".equals(normalized.get(0).name) && "https://www.bilibili.com".equals(normalized.get(0).url));
+        check("sites normalize default name from host", "example.com".equals(normalized.get(1).name));
+        check("sites normalize null name", "v.qq.com".equals(normalized.get(2).name) && "https://v.qq.com".equals(normalized.get(2).url));
+        check("sites normalize name length", normalized.get(3).name.length() == 40);
+
+        List<FavoriteSite> manySites = new ArrayList<>();
+        for (int i = 0; i < 35; i++) manySites.add(new FavoriteSite("站点" + i, "https://site" + i + ".test/"));
+        check("sites cap 30", UserData.normalizeSites(manySites).size() == 30);
+        check("sites empty ok", UserData.normalizeSites(new ArrayList<>()).isEmpty() && UserData.normalizeSites(null).isEmpty());
+
+        CastRecord first = new CastRecord();
+        first.url = "https://cdn.test/a.m3u8?token=1";
+        first.kind = "m3u8";
+        first.duration = 120.5;
+        first.deviceName = "客厅电视";
+        first.castAt = 1000L;
+        first.headers.put("Referer", "https://www.bilibili.com/");
+        List<CastRecord> history = UserData.recordCast(new ArrayList<>(), first);
+        check("history record added", history.size() == 1);
+        check("history record id", history.get(0).id.equals(UserData.recordId(first.url)) && !history.get(0).id.isEmpty());
+        check("history domain fallback", "cdn.test".equals(history.get(0).domain));
+        check("history duration kept", history.get(0).duration != null && Math.abs(history.get(0).duration - 120.5) < 0.001);
+        check("history header kept", "https://www.bilibili.com/".equals(history.get(0).headers.get("Referer")));
+
+        CastRecord second = new CastRecord();
+        second.url = "https://cdn.test/b.mp4";
+        second.kind = "mp4";
+        second.deviceName = "卧室投影";
+        second.castAt = 2000L;
+        history = UserData.recordCast(history, second);
+        check("history newest first", history.size() == 2 && history.get(0).url.equals(second.url));
+
+        CastRecord again = new CastRecord();
+        again.url = first.url;
+        again.kind = "m3u8";
+        again.deviceName = "卧室投影";
+        again.castAt = 3000L;
+        history = UserData.recordCast(history, again);
+        check("history dedupe moves to front", history.size() == 2 && history.get(0).url.equals(first.url)
+                && history.get(0).castAt == 3000L && "卧室投影".equals(history.get(0).deviceName));
+        check("history old record removed", history.get(1).url.equals(second.url));
+        check("history empty url ignored", UserData.recordCast(history, new CastRecord()).size() == 2);
+
+        check("history find", UserData.findRecord(history, UserData.recordId(first.url)) != null
+                && UserData.findRecord(history, "missing") == null);
+        List<CastRecord> removed = UserData.removeRecord(history, UserData.recordId(first.url));
+        check("history remove", removed.size() == 1 && removed.get(0).url.equals(second.url));
+        check("history record id stable", UserData.recordId(first.url).equals(UserData.recordId(new String(first.url))));
+        check("history record id differs", !UserData.recordId(first.url).equals(UserData.recordId(second.url)));
+
+        List<CastRecord> manyRecords = new ArrayList<>();
+        for (int i = 0; i < 35; i++) {
+            CastRecord record = new CastRecord();
+            record.url = "https://cdn.test/v" + i + ".mp4";
+            record.kind = "mp4";
+            manyRecords.add(record);
+        }
+        List<CastRecord> capped = UserData.normalizeHistory(manyRecords);
+        check("history cap 30", capped.size() == 30 && capped.get(0).url.equals("https://cdn.test/v0.mp4"));
+        check("history normalize skips empty", UserData.normalizeHistory(Collections.singletonList(new CastRecord())).isEmpty());
+        List<CastRecord> dup = new ArrayList<>();
+        CastRecord d1 = new CastRecord();
+        d1.url = first.url;
+        d1.deviceName = "A";
+        CastRecord d2 = new CastRecord();
+        d2.url = first.url;
+        d2.deviceName = "B";
+        dup.add(d1);
+        dup.add(d2);
+        List<CastRecord> deduped = UserData.normalizeHistory(dup);
+        check("history normalize dedupe", deduped.size() == 1 && "A".equals(deduped.get(0).deviceName));
     }
 }

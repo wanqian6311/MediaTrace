@@ -7,8 +7,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 设置与设备列表的本地持久化（对应扩展 storage.local 中的 dlna* 设置）。 */
@@ -105,5 +107,101 @@ public class Prefs {
         JSONArray array = new JSONArray();
         for (String id : ids) array.put(id);
         sp.edit().putString("dlnaConnectedDeviceIds", array.toString()).apply();
+    }
+
+    // ---------------------------------------------------------------------
+    // 首页常用网站与投屏记录（对应鸿蒙 Prefs.ets 的同名方法）
+    // ---------------------------------------------------------------------
+
+    /** 读取常用网站；从未保存过或数据损坏时返回默认站点列表（保存空列表则返回空列表）。 */
+    public List<FavoriteSite> getSites() {
+        String raw = sp.getString("favoriteSites", null);
+        if (raw == null) return UserData.defaultSites();
+        try {
+            JSONArray array = new JSONArray(raw);
+            List<FavoriteSite> sites = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                sites.add(new FavoriteSite(o.optString("name", ""), o.optString("url", "")));
+            }
+            return UserData.normalizeSites(sites);
+        } catch (Exception e) {
+            return UserData.defaultSites();
+        }
+    }
+
+    public void saveSites(List<FavoriteSite> sites) {
+        JSONArray array = new JSONArray();
+        for (FavoriteSite site : UserData.normalizeSites(sites)) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", site.name);
+                o.put("url", site.url);
+                array.put(o);
+            } catch (Exception ignored) { /* JSON 异常不会发生 */ }
+        }
+        sp.edit().putString("favoriteSites", array.toString()).apply();
+    }
+
+    public List<CastRecord> getCastHistory() {
+        String raw = sp.getString("castHistory", null);
+        List<CastRecord> records = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return records;
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                CastRecord record = new CastRecord();
+                record.url = o.optString("url", "");
+                record.audioUrl = o.optString("audioUrl", "");
+                record.kind = o.optString("kind", "");
+                record.domain = o.optString("domain", "");
+                record.pageUrl = o.optString("pageUrl", "");
+                record.duration = o.has("duration") && !o.isNull("duration") ? o.optDouble("duration", 0) : null;
+                record.deviceName = o.optString("deviceName", "");
+                record.castAt = o.optLong("castAt", 0);
+                JSONObject headers = o.optJSONObject("headers");
+                if (headers != null) {
+                    Iterator<String> keys = headers.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        String value = headers.optString(key, "");
+                        if (!key.isEmpty() && !value.isEmpty()) record.headers.put(key, value);
+                    }
+                }
+                records.add(record);
+            }
+            return UserData.normalizeHistory(records);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public void saveCastHistory(List<CastRecord> records) {
+        JSONArray array = new JSONArray();
+        for (CastRecord record : UserData.normalizeHistory(records)) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("url", record.url);
+                o.put("audioUrl", record.audioUrl);
+                o.put("kind", record.kind);
+                o.put("domain", record.domain);
+                o.put("pageUrl", record.pageUrl);
+                o.put("duration", record.duration == null ? JSONObject.NULL : record.duration);
+                o.put("deviceName", record.deviceName);
+                o.put("castAt", record.castAt);
+                JSONObject headers = new JSONObject();
+                for (Map.Entry<String, String> entry : record.headers.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) continue;
+                    if (entry.getKey().isEmpty() || entry.getValue().isEmpty()) continue;
+                    headers.put(entry.getKey(), entry.getValue());
+                }
+                o.put("headers", headers);
+                array.put(o);
+            } catch (Exception ignored) { /* JSON 异常不会发生 */ }
+        }
+        sp.edit().putString("castHistory", array.toString()).apply();
     }
 }

@@ -8,6 +8,7 @@ import { MediaCore } from '../core/MediaCore';
 import { AdBlocker } from '../core/AdBlocker';
 import { DashEntry, MediaItem, MediaStore } from '../core/MediaStore';
 import { Prefs } from '../core/Prefs';
+import { CastRecord, FavoriteSite, UserData } from '../core/UserData';
 
 class Bridge {
   private handler: (json: string) => void;
@@ -38,6 +39,11 @@ interface RawDashEntry {
   mimeType?: string;
 }
 
+interface RawSite {
+  name?: string;
+  url?: string;
+}
+
 interface BridgeMessage {
   type?: string;
   url?: string;
@@ -47,6 +53,30 @@ interface BridgeMessage {
   duration?: number;
   changedAt?: number;
   entries?: RawDashEntry[];
+  id?: string;
+  sites?: RawSite[];
+}
+
+interface HomeSiteJson {
+  name: string;
+  url: string;
+}
+
+interface HomeHistoryJson {
+  id: string;
+  url: string;
+  audioUrl: string;
+  kind: string;
+  domain: string;
+  duration: number;
+  deviceName: string;
+  castAt: number;
+}
+
+interface HomeStateJson {
+  sites: HomeSiteJson[];
+  history: HomeHistoryJson[];
+  device: string;
 }
 
 const COLOR_PRIMARY: string = '#007AFF';
@@ -104,6 +134,8 @@ struct Index {
   private injectJs: string = '';
   private adBlocker: AdBlocker = AdBlocker.parse('');
   private userAgent: string = '';
+  private favoriteSites: FavoriteSite[] = [];
+  private castHistory: CastRecord[] = [];
   private currentPageUrl: string = '';
   private castingDevice: DlnaDevice | null = null;
   private castingMediaUrl: string = '';
@@ -134,6 +166,8 @@ struct Index {
     this.selectedDeviceId = this.prefs.getSelectedDeviceId();
     if (this.findDevice(this.selectedDeviceId) === null) this.selectedDeviceId = '';
     this.connectedIds = this.prefs.getConnectedDeviceIds();
+    this.favoriteSites = this.prefs.getSites();
+    this.castHistory = this.prefs.getCastHistory();
     this.store.setDetectionEnabled(this.detectEnabled);
     try {
       const bytes: Uint8Array = context.resourceManager.getRawFileContentSync('inject.js');
@@ -183,6 +217,7 @@ struct Index {
     this.currentPageUrl = url;
     this.currentUrl = url;
     if (url.startsWith('http://') || url.startsWith('https://')) this.urlInput = url;
+    else if (this.isHomeUrl(url)) this.urlInput = '';
     this.store.setPage(url);
   }
 
@@ -256,9 +291,86 @@ struct Index {
         }
         this.store.applyBilibiliDash(entries, msg.duration !== undefined ? msg.duration : 0,
           msg.source !== undefined ? msg.source : '');
+      } else if (type === 'SAVE_SITES') {
+        const next: FavoriteSite[] = [];
+        const rawSites: RawSite[] = msg.sites !== undefined ? msg.sites : [];
+        for (const raw of rawSites) {
+          next.push(new FavoriteSite(raw.name !== undefined ? raw.name : '', raw.url !== undefined ? raw.url : ''));
+        }
+        this.favoriteSites = UserData.normalizeSites(next);
+        this.prefs.saveSites(this.favoriteSites);
+        this.pushHomeState();
+      } else if (type === 'CAST_HISTORY') {
+        this.castHistoryRecord(msg.id !== undefined ? msg.id : '');
+      } else if (type === 'DELETE_HISTORY') {
+        this.castHistory = UserData.removeRecord(this.castHistory, msg.id !== undefined ? msg.id : '');
+        this.prefs.saveCastHistory(this.castHistory);
+        this.pushHomeState();
+      } else if (type === 'CLEAR_HISTORY') {
+        this.castHistory = [];
+        this.prefs.saveCastHistory(this.castHistory);
+        this.pushHomeState();
       }
     } catch (e) {
       // 忽略格式异常的消息
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // 首页数据：常用网站与投屏记录（与 home.html 的 window.MT 交互）
+  // -------------------------------------------------------------------
+
+  private isHomeUrl(url: string): boolean {
+    return url.startsWith('resource://rawfile') || url.endsWith('/home.html');
+  }
+
+  private pushHomeState(): void {
+    if (!this.isHomeUrl(this.currentUrl)) return;
+    try {
+      const sitesJson: HomeSiteJson[] = [];
+      for (const site of this.favoriteSites) {
+        sitesJson.push({ name: site.name, url: site.url });
+      }
+      const historyJson: HomeHistoryJson[] = [];
+      for (const record of this.castHistory) {
+        historyJson.push({
+          id: record.id,
+          url: record.url,
+          audioUrl: record.audioUrl,
+          kind: record.kind,
+          domain: record.domain,
+          duration: record.duration !== null ? record.duration : 0,
+          deviceName: record.deviceName,
+          castAt: record.castAt
+        });
+      }
+      let deviceName: string = '';
+      if (this.castingActive && this.castingDevice !== null) {
+        deviceName = this.castingDevice.name;
+      } else {
+        const selected: DlnaDevice | null = this.findDevice(this.selectedDeviceId);
+        if (selected !== null) deviceName = selected.name;
+      }
+      const state: HomeStateJson = { sites: sitesJson, history: historyJson, device: deviceName };
+      const json: string = JSON.stringify(state);
+      this.webController.runJavaScript('window.MT && window.MT.setState(' + json + ');').catch(() => {
+        // 首页尚未就绪时忽略
+      });
+    } catch (e) {
+      // 首页状态推送失败不影响主流程
+    }
+  }
+
+  private notifyCastResult(id: string, ok: boolean, message: string): void {
+    if (!this.isHomeUrl(this.currentUrl)) return;
+    try {
+      const js: string = 'window.MT && window.MT.onCastResult(' + JSON.stringify(id) + ','
+        + (ok ? 'true' : 'false') + ',' + JSON.stringify(message) + ');';
+      this.webController.runJavaScript(js).catch(() => {
+        // 首页未就绪时忽略
+      });
+    } catch (e) {
+      // 忽略
     }
   }
 
@@ -499,8 +611,88 @@ struct Index {
     }
     this.autoCastSessionPage = this.currentPageUrl;
     this.autoCastSessionMedia = playback.url;
+    this.rememberCast(device, playback);
     this.showToast('已发送到设备：' + device.name);
     this.startCastingSession(device, playback);
+  }
+
+  /** 投屏成功后写入首页“投屏记录”（同一媒体地址只保留最新一条并置顶）。 */
+  private rememberCast(device: DlnaDevice, playback: MediaItem): void {
+    try {
+      const record = new CastRecord();
+      record.url = playback.url;
+      record.audioUrl = playback.audioUrl;
+      record.kind = playback.kind;
+      record.domain = playback.domain.length > 0 ? playback.domain : UserData.hostOf(playback.url);
+      const httpPage: boolean = this.currentPageUrl.startsWith('http://') || this.currentPageUrl.startsWith('https://');
+      record.pageUrl = httpPage ? this.currentPageUrl : playback.pageUrl;
+      record.duration = playback.duration;
+      record.deviceName = device.name;
+      record.castAt = Date.now();
+      record.headers = this.buildPlaybackHeaders(playback);
+      this.castHistory = UserData.recordCast(this.castHistory, record);
+      this.prefs.saveCastHistory(this.castHistory);
+      this.pushHomeState();
+    } catch (e) {
+      // 记录失败不影响投屏
+    }
+  }
+
+  /** 首页“一键投屏”：按保存的地址、类型与请求头直接投到当前选择的设备。 */
+  private castHistoryRecord(id: string): void {
+    const record: CastRecord | null = UserData.findRecord(this.castHistory, id);
+    if (record === null) {
+      this.notifyCastResult(id, false, '投屏记录不存在');
+      return;
+    }
+    const device: DlnaDevice | null = this.findDevice(this.selectedDeviceId);
+    if (device === null) {
+      this.openSheet(1);
+      this.deviceStatus = '请先选择一个 DLNA 设备';
+      this.showToast('请先选择一个 DLNA 设备');
+      this.notifyCastResult(id, false, '请先选择设备');
+      return;
+    }
+    const headers: Map<string, string> = this.buildHistoryHeaders(record);
+    this.autoCastInFlight = true;
+    const run = async (): Promise<void> => {
+      try {
+        await DlnaClient.cast(device, record.url, record.audioUrl, record.kind, record.domain, headers);
+        this.autoCastInFlight = false;
+        const playback = new MediaItem();
+        playback.url = record.url;
+        playback.audioUrl = record.audioUrl;
+        playback.kind = record.kind;
+        playback.domain = record.domain;
+        playback.pageUrl = record.pageUrl;
+        playback.duration = record.duration;
+        playback.status = 'ready';
+        playback.requestHeaders = headers;
+        this.onCastSuccess(device, playback);
+        this.notifyCastResult(id, true, '');
+      } catch (error) {
+        this.autoCastInFlight = false;
+        const message: string = DlnaClient.errorText(error as Object);
+        this.deviceStatus = message;
+        this.showToast('投屏失败：' + message);
+        this.notifyCastResult(id, false, message);
+      }
+    };
+    run();
+  }
+
+  /** 复用记录中的请求头（Referer / Origin / UA 等），Cookie 用当前登录态刷新。 */
+  private buildHistoryHeaders(record: CastRecord): Map<string, string> {
+    const captured = new Map<string, string>(record.headers);
+    try {
+      const cookie: string = webview.WebCookieManager.fetchCookieSync(record.url, false);
+      if (cookie.length > 0) captured.set('Cookie', cookie);
+    } catch (e) {
+      // CookieManager 不可用时沿用记录中的 Cookie
+    }
+    const headers: Map<string, string> = DlnaCore.playbackHeadersForPage(record.pageUrl, captured);
+    if (!headers.has('User-Agent') && this.userAgent.length > 0) headers.set('User-Agent', this.userAgent);
+    return headers;
   }
 
   private startCastingSession(device: DlnaDevice, playback: MediaItem): void {
@@ -514,6 +706,7 @@ struct Index {
     this.lastSeekAt = 0;
     this.castPercent = 0;
     this.castInfo = '正在连接 ' + device.name + ' …';
+    this.pushHomeState();
     this.castTimer = setTimeout(() => {
       this.pollPosition();
     }, 1500);
@@ -605,6 +798,7 @@ struct Index {
     this.castingDuration = 0;
     this.autoCastSessionPage = '';
     this.autoCastSessionMedia = '';
+    this.pushHomeState();
     if (device !== null) {
       const target: DlnaDevice = device;
       const run = async (): Promise<void> => {
@@ -695,6 +889,7 @@ struct Index {
         this.searching = false;
         this.deviceStatus = '搜索完成 · ' + merged.length + ' 个设备';
         this.logText = logs.join('\n');
+        this.pushHomeState();
         this.showToast(found.length > 0 ? '发现 ' + found.length + ' 个可用的 DLNA 设备'
           : '未发现可用设备，请确认设备位于同一局域网');
       } catch (error) {
@@ -744,6 +939,7 @@ struct Index {
   private selectDevice(device: DlnaDevice): void {
     this.selectedDeviceId = device.id;
     if (this.rememberDevice) this.prefs.saveSelectedDeviceId(device.id);
+    this.pushHomeState();
     this.showToast('已选择设备：' + device.name);
   }
 
@@ -765,6 +961,7 @@ struct Index {
     this.prefs.saveDevices(next);
     this.prefs.saveConnectedDeviceIds(connected);
     this.deviceStatus = '已删除 · ' + device.name;
+    this.pushHomeState();
   }
 
   private onAutoCastNextChange(value: boolean): void {
@@ -943,6 +1140,7 @@ struct Index {
             this.progress = 100;
             this.onMainFrameUrl(event.url);
             this.injectToPage();
+            if (this.isHomeUrl(event.url)) this.pushHomeState();
           })
           .onProgressChange((event) => {
             this.progress = event.newProgress;

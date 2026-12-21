@@ -113,6 +113,8 @@ public class MainActivity extends Activity {
     private DeviceAdapter deviceAdapter;
     private MediaStore store;
     private Prefs prefs;
+    private List<FavoriteSite> favoriteSites = new ArrayList<>();
+    private List<CastRecord> castHistory = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService ioPool;
 
@@ -155,6 +157,8 @@ public class MainActivity extends Activity {
         selectedDeviceId = prefs.getSelectedDeviceId();
         connectedIds = new LinkedHashSet<>(prefs.getConnectedDeviceIds());
         if (findDevice(selectedDeviceId) == null) selectedDeviceId = null;
+        favoriteSites = prefs.getSites();
+        castHistory = prefs.getCastHistory();
 
         store = new MediaStore(new MediaStore.Scheduler() {
             @Override public void postDelayed(Runnable runnable, long delayMs) {
@@ -559,6 +563,29 @@ public class MainActivity extends Activity {
                     }
                 }
                 store.applyBilibiliDash(entries, msg.optDouble("duration", 0), msg.optString("source", ""));
+            } else if ("SAVE_SITES".equals(type)) {
+                JSONArray array = msg.optJSONArray("sites");
+                List<FavoriteSite> next = new ArrayList<>();
+                if (array != null) {
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject o = array.optJSONObject(i);
+                        if (o == null) continue;
+                        next.add(new FavoriteSite(o.optString("name", ""), o.optString("url", "")));
+                    }
+                }
+                favoriteSites = UserData.normalizeSites(next);
+                prefs.saveSites(favoriteSites);
+                pushHomeState();
+            } else if ("CAST_HISTORY".equals(type)) {
+                castHistoryRecord(msg.optString("id", ""));
+            } else if ("DELETE_HISTORY".equals(type)) {
+                castHistory = UserData.removeRecord(castHistory, msg.optString("id", ""));
+                prefs.saveCastHistory(castHistory);
+                pushHomeState();
+            } else if ("CLEAR_HISTORY".equals(type)) {
+                castHistory = new ArrayList<>();
+                prefs.saveCastHistory(castHistory);
+                pushHomeState();
             }
         } catch (Exception ignored) { /* 忽略格式异常的消息 */ }
     }
@@ -568,9 +595,64 @@ public class MainActivity extends Activity {
         if (url.equals(currentPageUrl)) return;
         currentPageUrl = url;
         store.setPage(url);
-        if (!urlBarFocused) urlInput.setText(url);
+        if (!urlBarFocused) urlInput.setText(isHomeUrl(url) ? "" : url);
         updateNavUi();
         refreshMediaUi();
+    }
+
+    private static boolean isHomeUrl(String url) {
+        return url != null && url.startsWith(HOME_URL);
+    }
+
+    // ---------------------------------------------------------------------
+    // 首页数据：常用网站与投屏记录（与 home.html 的 window.MT 交互）
+    // ---------------------------------------------------------------------
+
+    private void pushHomeState() {
+        if (webView == null || !isHomeUrl(currentPageUrl)) return;
+        try {
+            JSONObject state = new JSONObject();
+            JSONArray sitesJson = new JSONArray();
+            for (FavoriteSite site : favoriteSites) {
+                JSONObject o = new JSONObject();
+                o.put("name", site.name);
+                o.put("url", site.url);
+                sitesJson.put(o);
+            }
+            JSONArray historyJson = new JSONArray();
+            for (CastRecord record : castHistory) {
+                JSONObject o = new JSONObject();
+                o.put("id", record.id);
+                o.put("url", record.url);
+                o.put("audioUrl", record.audioUrl == null ? "" : record.audioUrl);
+                o.put("kind", record.kind == null ? "" : record.kind);
+                o.put("domain", record.domain == null ? "" : record.domain);
+                o.put("duration", record.duration == null ? JSONObject.NULL : record.duration);
+                o.put("deviceName", record.deviceName == null ? "" : record.deviceName);
+                o.put("castAt", record.castAt);
+                historyJson.put(o);
+            }
+            state.put("sites", sitesJson);
+            state.put("history", historyJson);
+            DlnaDevice active = castingActive ? castingDevice : findDevice(selectedDeviceId);
+            state.put("device", active == null || active.name == null ? "" : active.name);
+            String json = state.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+            webView.evaluateJavascript("window.MT && window.MT.setState(" + json + ");", null);
+        } catch (Exception ignored) { /* 首页状态推送失败不影响主流程 */ }
+    }
+
+    private static String jsQuote(String value) {
+        return JSONObject.quote(value == null ? "" : value)
+                .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    private void notifyCastResult(String id, boolean ok, String message) {
+        if (webView == null || !isHomeUrl(currentPageUrl)) return;
+        try {
+            String js = "window.MT && window.MT.onCastResult(" + jsQuote(id) + ","
+                    + (ok ? "true" : "false") + "," + jsQuote(message) + ");";
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) { /* 首页未就绪时忽略 */ }
     }
 
     private void onNetworkRequest(String url, Map<String, String> headers) {
@@ -655,7 +737,8 @@ public class MainActivity extends Activity {
             progressBar.setVisibility(View.GONE);
             injectJs();
             updateNavUi();
-            if (!urlBarFocused && url != null) urlInput.setText(url);
+            if (!urlBarFocused && url != null) urlInput.setText(isHomeUrl(url) ? "" : url);
+            if (isHomeUrl(url)) pushHomeState();
         }
 
         @Override
@@ -1002,9 +1085,99 @@ public class MainActivity extends Activity {
         }
         autoCastSessionPage = currentPageUrl;
         autoCastSessionMedia = playback.url;
+        rememberCast(device, playback);
         refreshDeviceUi();
         toast("已发送到设备", "DLNA 播放指令已发送 · " + device.name, false);
         startCastingSession(device, playback);
+    }
+
+    /** 投屏成功后写入首页“投屏记录”（同一媒体地址只保留最新一条并置顶）。 */
+    private void rememberCast(DlnaDevice device, MediaItem playback) {
+        try {
+            CastRecord record = new CastRecord();
+            record.url = playback.url == null ? "" : playback.url;
+            record.audioUrl = playback.audioUrl == null ? "" : playback.audioUrl;
+            record.kind = playback.kind == null ? "" : playback.kind;
+            record.domain = playback.domain == null || playback.domain.isEmpty()
+                    ? UserData.hostOf(playback.url) : playback.domain;
+            boolean httpPage = currentPageUrl != null
+                    && (currentPageUrl.startsWith("http://") || currentPageUrl.startsWith("https://"));
+            record.pageUrl = httpPage ? currentPageUrl : (playback.pageUrl == null ? "" : playback.pageUrl);
+            record.duration = playback.duration;
+            record.deviceName = device.name == null ? "" : device.name;
+            record.castAt = System.currentTimeMillis();
+            record.headers = buildPlaybackHeaders(playback);
+            castHistory = UserData.recordCast(castHistory, record);
+            prefs.saveCastHistory(castHistory);
+            pushHomeState();
+        } catch (Exception ignored) { /* 记录失败不影响投屏 */ }
+    }
+
+    /** 首页“一键投屏”：按保存的地址、类型与请求头直接投到当前选择的设备。 */
+    private void castHistoryRecord(final String id) {
+        final CastRecord record = UserData.findRecord(castHistory, id);
+        if (record == null) {
+            notifyCastResult(id, false, "投屏记录不存在");
+            return;
+        }
+        final DlnaDevice device = findDevice(selectedDeviceId);
+        if (device == null) {
+            openSheet(true);
+            deviceStatus.setText("请先选择一个 DLNA 设备");
+            toast("请先选择设备", "请先选择一个 DLNA 设备", true);
+            notifyCastResult(id, false, "请先选择设备");
+            return;
+        }
+        final Map<String, String> headers = buildHistoryHeaders(record);
+        autoCastInFlight = true;
+        ioPool.execute(new Runnable() {
+            @Override public void run() {
+                String error = null;
+                try {
+                    DlnaClient.cast(device, record.url, record.audioUrl, record.kind, record.domain, headers);
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                }
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        autoCastInFlight = false;
+                        if (finalError != null) {
+                            deviceStatus.setText(finalError);
+                            toast("投屏失败", finalError, true);
+                            notifyCastResult(id, false, finalError);
+                            return;
+                        }
+                        MediaItem playback = new MediaItem();
+                        playback.url = record.url;
+                        playback.audioUrl = record.audioUrl;
+                        playback.kind = record.kind;
+                        playback.domain = record.domain;
+                        playback.pageUrl = record.pageUrl;
+                        playback.duration = record.duration;
+                        playback.status = "ready";
+                        playback.requestHeaders = headers;
+                        onCastSuccess(device, playback);
+                        notifyCastResult(id, true, "");
+                    }
+                });
+            }
+        });
+    }
+
+    /** 复用记录中的请求头（Referer / Origin / UA 等），Cookie 用当前登录态刷新。 */
+    private Map<String, String> buildHistoryHeaders(CastRecord record) {
+        Map<String, String> captured = new LinkedHashMap<>();
+        if (record.headers != null) captured.putAll(DlnaCore.normalizeHeaders(record.headers));
+        try {
+            String cookie = CookieManager.getInstance().getCookie(record.url);
+            if (cookie != null && !cookie.isEmpty()) captured.put("Cookie", cookie);
+        } catch (Exception ignored) { /* CookieManager 不可用时沿用记录中的 Cookie */ }
+        Map<String, String> headers = DlnaCore.playbackHeadersForPage(record.pageUrl, captured);
+        if (!headers.containsKey("User-Agent") && webView != null) {
+            headers.put("User-Agent", webView.getSettings().getUserAgentString());
+        }
+        return headers;
     }
 
     private void startCastingSession(DlnaDevice device, MediaItem playback) {
@@ -1019,6 +1192,7 @@ public class MainActivity extends Activity {
         castSeek.setProgress(0);
         castInfo.setText("正在连接 " + device.name + " …");
         btnDevices.setText("投屏中: " + device.name);
+        pushHomeState();
         handler.removeCallbacks(positionPoller);
         handler.postDelayed(positionPoller, 1500);
     }
@@ -1158,6 +1332,7 @@ public class MainActivity extends Activity {
             DlnaDevice selected = findDevice(selectedDeviceId);
             btnDevices.setText(selected == null ? "设备: 未选择" : "设备: " + selected.name);
         }
+        pushHomeState();
     }
 
     private void refreshDevices() {

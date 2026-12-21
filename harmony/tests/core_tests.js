@@ -8,6 +8,7 @@ const { MediaCore } = require('./build/out/MediaCore');
 const { DlnaCore } = require('./build/out/DlnaCore');
 const { MediaStore, DashEntry } = require('./build/out/MediaStore');
 const { AdBlocker } = require('./build/out/AdBlocker');
+const { UserData, FavoriteSite, CastRecord } = require('./build/out/UserData');
 let passed = 0;
 function eq(name, actual, expected) {
   try { assert.deepStrictEqual(actual, expected); passed++; }
@@ -164,6 +165,98 @@ const ytSelectors = builtIn.cosmeticSelectors('https://www.youtube.com/watch?v=1
 ok('adblock bundled youtube cosmetic', ytSelectors.includes('.ytp-ad-module') && ytSelectors.includes('.adsbygoogle'));
 ok('adblock bundled cosmetic host isolation', !builtIn.cosmeticSelectors('https://www.example.com/').includes('.ytp-ad-module'));
 ok('adblock bundled empty page', builtIn.cosmeticScript('').includes('.adsbygoogle'));
+
+// ---- UserData（常用网站与投屏记录） ----
+const defaults = UserData.defaultSites();
+eq('sites default count', defaults.length, 6);
+ok('sites default first', defaults[0].name === '哔哩哔哩' && defaults[0].url === 'https://www.bilibili.com/');
+ok('sites default last', defaults[5].name === 'YouTube' && defaults[5].url === 'https://m.youtube.com/');
+const homeHtml = fs.readFileSync(path.join(__dirname, '../entry/src/main/resources/rawfile/home.html'), 'utf8');
+ok('sites default matches home.html', defaults.every((s) => homeHtml.includes("'" + s.url + "'") && homeHtml.includes("'" + s.name + "'")));
+eq('site url add https', UserData.normalizeSiteUrl('bilibili.com'), 'https://bilibili.com');
+eq('site url trim', UserData.normalizeSiteUrl('  https://v.qq.com/  '), 'https://v.qq.com/');
+eq('site url protocol relative', UserData.normalizeSiteUrl('//example.com/a'), 'https://example.com/a');
+eq('site url localhost', UserData.normalizeSiteUrl('localhost:8080/x'), 'https://localhost:8080/x');
+eq('site url keep http', UserData.normalizeSiteUrl('http://192.168.1.2:8080/'), 'http://192.168.1.2:8080/');
+eq('site url reject javascript', UserData.normalizeSiteUrl('javascript:alert(1)'), null);
+eq('site url reject ftp', UserData.normalizeSiteUrl('ftp://example.com/a'), null);
+eq('site url reject spaces', UserData.normalizeSiteUrl('not a url'), null);
+eq('site url reject bare word', UserData.normalizeSiteUrl('hello'), null);
+eq('site url reject empty', UserData.normalizeSiteUrl('   '), null);
+eq('site url reject missing host', UserData.normalizeSiteUrl('https://'), null);
+eq('site host strips www', UserData.hostOf('https://www.bilibili.com/video/1'), 'bilibili.com');
+eq('site host invalid', UserData.hostOf('not-a-url'), '');
+
+const rawSites = [
+  new FavoriteSite('  我的B站  ', 'www.bilibili.com'),
+  new FavoriteSite('', 'https://www.example.com/path'),
+  new FavoriteSite('重复站点', 'https://www.bilibili.com'),
+  new FavoriteSite('坏链接', 'javascript:alert(1)'),
+  new FavoriteSite('', 'v.qq.com'),
+  new FavoriteSite('站'.repeat(50), 'https://long.test/')
+];
+const normalizedSites = UserData.normalizeSites(rawSites);
+eq('sites normalize size', normalizedSites.length, 4);
+ok('sites normalize trims name', normalizedSites[0].name === '我的B站' && normalizedSites[0].url === 'https://www.bilibili.com');
+eq('sites normalize default name from host', normalizedSites[1].name, 'example.com');
+ok('sites normalize empty name', normalizedSites[2].name === 'v.qq.com' && normalizedSites[2].url === 'https://v.qq.com');
+eq('sites normalize name length', normalizedSites[3].name.length, 40);
+const manySites = [];
+for (let i = 0; i < 35; i++) manySites.push(new FavoriteSite('站点' + i, 'https://site' + i + '.test/'));
+eq('sites cap 30', UserData.normalizeSites(manySites).length, 30);
+eq('sites empty ok', UserData.normalizeSites([]).length, 0);
+
+const rec1 = new CastRecord();
+rec1.url = 'https://cdn.test/a.m3u8?token=1';
+rec1.kind = 'm3u8';
+rec1.duration = 120.5;
+rec1.deviceName = '客厅电视';
+rec1.castAt = 1000;
+rec1.headers.set('Referer', 'https://www.bilibili.com/');
+let history = UserData.recordCast([], rec1);
+eq('history record added', history.length, 1);
+ok('history record id', history[0].id === UserData.recordId(rec1.url) && history[0].id.length > 0);
+eq('history domain fallback', history[0].domain, 'cdn.test');
+ok('history duration kept', history[0].duration === 120.5);
+eq('history header kept', history[0].headers.get('Referer'), 'https://www.bilibili.com/');
+
+const rec2 = new CastRecord();
+rec2.url = 'https://cdn.test/b.mp4';
+rec2.kind = 'mp4';
+rec2.deviceName = '卧室投影';
+rec2.castAt = 2000;
+history = UserData.recordCast(history, rec2);
+ok('history newest first', history.length === 2 && history[0].url === rec2.url);
+
+const rec3 = new CastRecord();
+rec3.url = rec1.url;
+rec3.kind = 'm3u8';
+rec3.deviceName = '卧室投影';
+rec3.castAt = 3000;
+history = UserData.recordCast(history, rec3);
+ok('history dedupe moves to front', history.length === 2 && history[0].url === rec1.url && history[0].castAt === 3000 && history[0].deviceName === '卧室投影');
+ok('history old record removed', history[1].url === rec2.url);
+eq('history empty url ignored', UserData.recordCast(history, new CastRecord()).length, 2);
+ok('history find', UserData.findRecord(history, UserData.recordId(rec1.url)) !== null && UserData.findRecord(history, 'missing') === null);
+const removedRecords = UserData.removeRecord(history, UserData.recordId(rec1.url));
+ok('history remove', removedRecords.length === 1 && removedRecords[0].url === rec2.url);
+ok('history record id stable', UserData.recordId(rec1.url) === UserData.recordId('' + rec1.url));
+ok('history record id differs', UserData.recordId(rec1.url) !== UserData.recordId(rec2.url));
+
+const manyRecords = [];
+for (let i = 0; i < 35; i++) {
+  const r = new CastRecord();
+  r.url = 'https://cdn.test/v' + i + '.mp4';
+  r.kind = 'mp4';
+  manyRecords.push(r);
+}
+const cappedHistory = UserData.normalizeHistory(manyRecords);
+ok('history cap 30', cappedHistory.length === 30 && cappedHistory[0].url === 'https://cdn.test/v0.mp4');
+eq('history normalize skips empty', UserData.normalizeHistory([new CastRecord()]).length, 0);
+const dupA = new CastRecord(); dupA.url = rec1.url; dupA.deviceName = 'A';
+const dupB = new CastRecord(); dupB.url = rec1.url; dupB.deviceName = 'B';
+const dedupedHistory = UserData.normalizeHistory([dupA, dupB]);
+ok('history normalize dedupe', dedupedHistory.length === 1 && dedupedHistory[0].deviceName === 'A');
 
 // ---- MediaStore ----
 const store = new MediaStore(() => {});

@@ -14,6 +14,7 @@
     "build/src/core/AdBlocker.ts",
     "build/src/core/DlnaCore.ts",
     "build/src/core/MediaStore.ts",
+    "build/src/core/UserData.ts",
     "stubs.d.ts"
   ]
 }

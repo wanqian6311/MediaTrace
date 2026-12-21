@@ -13,12 +13,44 @@
   h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
   .sub { color: #6B6B70; font-size: 13px; margin: 4px 0 18px; line-height: 1.6; }
   .card { background: #fff; border-radius: 16px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
-  .card h2 { font-size: 14px; margin: 0 0 10px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .card h2 { font-size: 14px; margin: 0; }
+  .head-actions { display: flex; align-items: center; gap: 8px; }
+  .pill { appearance: none; -webkit-appearance: none; border: 0; background: #F2F2F7; color: #333; font-size: 12px; font-weight: 600; padding: 7px 14px; border-radius: 16px; font-family: inherit; line-height: 1.2; }
+  .pill:active { opacity: .7; }
+  .pill.primary { background: #007AFF; color: #fff; }
+  .pill.danger { color: #FF3B30; }
   .steps { margin: 0; padding-left: 20px; color: #3A3A3C; font-size: 13px; line-height: 1.9; }
   .sites { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-  .site { display: block; text-decoration: none; color: #111; background: #F2F2F7; border-radius: 12px; padding: 12px; font-size: 14px; font-weight: 600; }
-  .site small { display: block; margin-top: 4px; font-weight: 400; color: #6B6B70; font-size: 11px; }
+  .site { display: block; text-decoration: none; color: #111; background: #F2F2F7; border-radius: 12px; padding: 12px; font-size: 14px; font-weight: 600; overflow: hidden; }
+  .site small { display: block; margin-top: 4px; font-weight: 400; color: #6B6B70; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .site:active { background: #E5E5EA; }
+  .empty { color: #8E8E93; font-size: 12px; line-height: 1.7; text-align: center; padding: 14px 8px; }
+  .msg { font-size: 12px; color: #FF3B30; margin-top: 8px; line-height: 1.6; display: none; }
+  .msg.show { display: block; }
+  .msg.ok { color: #248A3D; }
+  .edit-cols { display: flex; gap: 6px; margin-bottom: 4px; color: #8E8E93; font-size: 11px; padding: 0 2px; }
+  .edit-cols span:first-child { flex: 1; }
+  .edit-cols span:last-child { flex: 1.6; margin-right: 44px; }
+  .edit-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .edit-row input { flex: 1; min-width: 0; width: 100%; height: 38px; border: 0; border-radius: 9px; background: #F2F2F7; padding: 0 10px; font-size: 13px; color: #111; font-family: inherit; outline: none; }
+  .edit-row input.url { flex: 1.6; }
+  .edit-row input:focus { background: #EAF4FF; }
+  .edit-row .del { appearance: none; -webkit-appearance: none; border: 0; background: #FFF0EF; color: #FF3B30; font-size: 12px; font-weight: 600; padding: 10px; border-radius: 9px; font-family: inherit; flex-shrink: 0; }
+  .edit-tools { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .device-hint { font-size: 11px; color: #6B6B70; line-height: 1.6; margin: -4px 0 8px; }
+  .hist-item { padding: 10px 0; border-top: 1px solid #F0F0F0; }
+  .hist-item:first-child { border-top: 0; padding-top: 2px; }
+  .hist-top { display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 10px; font-weight: 700; color: #fff; padding: 2px 7px; border-radius: 5px; flex-shrink: 0; }
+  .hist-title { font-size: 14px; font-weight: 600; color: #111; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-time { font-size: 11px; color: #8E8E93; flex-shrink: 0; }
+  .hist-meta { font-size: 11px; color: #6B6B70; margin-top: 4px; }
+  .hist-url { font-size: 11px; color: #8E8E93; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .cast-btn { appearance: none; -webkit-appearance: none; border: 0; background: #007AFF; color: #fff; font-size: 12px; font-weight: 600; padding: 8px 18px; border-radius: 18px; font-family: inherit; }
+  .cast-btn:disabled { opacity: .6; }
+  .del-btn { appearance: none; -webkit-appearance: none; border: 0; background: #F2F2F7; color: #333; font-size: 12px; padding: 8px 14px; border-radius: 12px; font-family: inherit; }
   .tip { font-size: 12px; color: #6B6B70; line-height: 1.7; margin: 0; }
   .warn { background: #FFF4E5; color: #8A5300; border-radius: 12px; padding: 12px; font-size: 12px; line-height: 1.7; }
   .foot { margin-top: 18px; text-align: center; color: #9A9AA0; font-size: 11px; line-height: 1.7; }
@@ -34,29 +66,450 @@
   <div class="card">
     <h2>使用步骤</h2>
     <ol class="steps">
-      <li>在顶部地址栏输入网址，或点击下方站点。</li>
+      <li>在顶部地址栏输入网址，或点击下方常用网站（点“编辑”可增删改）。</li>
       <li>播放视频，底部“媒体”数字会显示已发现数量。</li>
       <li>打开“媒体”，点击某个地址右侧的“投屏”。</li>
       <li>没有设备时，在“设备”页点击“刷新搜索”或手动添加。</li>
+      <li>投屏成功后自动记入“投屏记录”，下次点“一键投屏”即可再次发送。</li>
     </ol>
   </div>
 
   <div class="card">
-    <h2>常用视频网站</h2>
-    <div class="sites">
-      <a class="site" href="https://www.bilibili.com/">哔哩哔哩<small>www.bilibili.com</small></a>
-      <a class="site" href="https://v.qq.com/">腾讯视频<small>v.qq.com</small></a>
-      <a class="site" href="https://www.mgtv.com/">芒果 TV<small>www.mgtv.com</small></a>
-      <a class="site" href="https://www.youku.com/">优酷<small>www.youku.com</small></a>
-      <a class="site" href="https://www.douyin.com/">抖音<small>www.douyin.com</small></a>
-      <a class="site" href="https://m.youtube.com/">YouTube<small>m.youtube.com</small></a>
+    <div class="card-head">
+      <h2>常用网站</h2>
+      <div class="head-actions" id="sites-actions"></div>
     </div>
+    <div id="sites-body"></div>
+    <div class="msg" id="sites-msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>投屏记录</h2>
+      <div class="head-actions" id="history-actions"></div>
+    </div>
+    <div class="device-hint" id="history-device"></div>
+    <div id="history-body"></div>
+    <div class="msg" id="history-msg"></div>
   </div>
 
   <div class="card warn">
     不支持受 DRM 保护的视频，也不会绕过登录、付费或网站访问控制。投屏时由电视直接访问媒体地址，部分网站需要登录或校验请求头，可能无法在电视上播放。
   </div>
 
-  <p class="foot">基于 MediaTrace 开源方法移植的移动端版本 · 仅限非商业使用<br>非官方原始版本</p>
+  <p class="foot">原项目 MediaTrace © Su Plus（suaptv/MediaTrace）<br>本版本为移动端修改版 · 非官方原始版本 · 仅限非商业使用</p>
+
+<script>
+(function () {
+  'use strict';
+
+  // 默认常用网站（与安卓 UserData.java、鸿蒙 UserData.ets 保持一致，tests/inject_test.js 会校验）
+  var DEFAULT_SITES = [
+    { name: '哔哩哔哩', url: 'https://www.bilibili.com/' },
+    { name: '腾讯视频', url: 'https://v.qq.com/' },
+    { name: '芒果 TV', url: 'https://www.mgtv.com/' },
+    { name: '优酷', url: 'https://www.youku.com/' },
+    { name: '抖音', url: 'https://www.douyin.com/' },
+    { name: 'YouTube', url: 'https://m.youtube.com/' }
+  ];
+  var KIND_COLORS = { m3u8: '#FF8A00', mp4: '#007AFF', flv: '#FF3B30', m4s: '#AF52DE', stream: '#5856D6', youtube: '#FF2D55' };
+
+  var state = { sites: cloneSites(DEFAULT_SITES), history: [], device: '' };
+  var editing = false;
+  var editSites = [];
+  var busy = {};
+  var castTimers = {};
+  var clearArmed = false;
+  var clearTimer = 0;
+  var msgTimers = {};
+
+  function $(id) { return document.getElementById(id); }
+
+  // 与 inject.js 相同：安卓端桥对象为 MediaTrace，鸿蒙端为 MediaTraceBridge，均提供 post(String)
+  function post(message) {
+    try {
+      var target = globalThis.MediaTrace || globalThis.MediaTraceBridge;
+      if (target && typeof target.post === 'function') target.post(JSON.stringify(message));
+    } catch (e) { /* 原生桥不可用时忽略 */ }
+  }
+
+  function cloneSites(list) {
+    var out = [];
+    for (var i = 0; i < list.length; i++) out.push({ name: list[i].name || '', url: list[i].url || '' });
+    return out;
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function showMsg(id, text, ok) {
+    var node = $(id);
+    if (!node) return;
+    node.textContent = text || '';
+    node.className = 'msg' + (text ? ' show' : '') + (ok ? ' ok' : '');
+    if (msgTimers[id]) clearTimeout(msgTimers[id]);
+    if (text) {
+      msgTimers[id] = setTimeout(function () {
+        node.className = 'msg';
+        node.textContent = '';
+      }, ok ? 2200 : 5000);
+    }
+  }
+
+  function hostOf(rawUrl) {
+    try {
+      var host = new URL(rawUrl).hostname.toLowerCase();
+      if (host.indexOf('www.') === 0) host = host.substring(4);
+      return host;
+    } catch (e) { return ''; }
+  }
+
+  // 与原生端 UserData.normalizeSiteUrl 保持一致：补全 https://，只接受 http/https
+  function normalizeUrl(raw) {
+    var value = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (!value || value.length > 2048) return '';
+    if (value.indexOf('//') === 0) value = 'https:' + value;
+    var lower = value.toLowerCase();
+    if (lower.indexOf('http://') !== 0 && lower.indexOf('https://') !== 0) {
+      if (value.indexOf('://') >= 0) return '';
+      if (/\s/.test(value)) return '';
+      if (value.indexOf('.') < 0 && lower.indexOf('localhost') !== 0) return '';
+      value = 'https://' + value;
+    }
+    try {
+      var parsed = new URL(value);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      if (!parsed.hostname) return '';
+      return value;
+    } catch (e) { return ''; }
+  }
+
+  function formatTime(ts) {
+    if (!ts) return '';
+    var date = new Date(ts);
+    if (isNaN(date.getTime())) return '';
+    var now = new Date();
+    var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+    var time = pad(date.getHours()) + ':' + pad(date.getMinutes());
+    if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) return time;
+    var md = pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    if (date.getFullYear() === now.getFullYear()) return md + ' ' + time;
+    return date.getFullYear() + '-' + md + ' ' + time;
+  }
+
+  function formatDuration(seconds) {
+    if (!(seconds > 0)) return '';
+    var total = Math.floor(seconds);
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+  }
+
+  // ---- 常用网站 ----
+
+  function renderSites() {
+    var actions = $('sites-actions');
+    var body = $('sites-body');
+    actions.textContent = '';
+    body.textContent = '';
+
+    if (editing) {
+      var cancel = el('button', 'pill', '取消');
+      cancel.type = 'button';
+      cancel.onclick = cancelEdit;
+      var save = el('button', 'pill primary', '保存');
+      save.type = 'button';
+      save.onclick = saveEdit;
+      actions.appendChild(cancel);
+      actions.appendChild(save);
+
+      if (editSites.length > 0) {
+        var cols = el('div', 'edit-cols');
+        cols.appendChild(el('span', '', '名称'));
+        cols.appendChild(el('span', '', '网址'));
+        body.appendChild(cols);
+      } else {
+        body.appendChild(el('div', 'empty', '还没有常用网站，点击下方“添加网站”新增'));
+      }
+      for (var i = 0; i < editSites.length; i++) body.appendChild(editRow(i));
+
+      var tools = el('div', 'edit-tools');
+      var add = el('button', 'pill', '＋ 添加网站');
+      add.type = 'button';
+      add.onclick = function () {
+        editSites.push({ name: '', url: '' });
+        renderSites();
+        var inputs = document.querySelectorAll('#sites-body input');
+        if (inputs.length >= 2) inputs[inputs.length - 2].focus();
+      };
+      var reset = el('button', 'pill', '恢复默认');
+      reset.type = 'button';
+      reset.onclick = function () {
+        editSites = cloneSites(DEFAULT_SITES);
+        showMsg('sites-msg', '', false);
+        renderSites();
+      };
+      tools.appendChild(add);
+      tools.appendChild(reset);
+      body.appendChild(tools);
+      return;
+    }
+
+    var edit = el('button', 'pill', '编辑');
+    edit.type = 'button';
+    edit.onclick = startEdit;
+    actions.appendChild(edit);
+
+    if (state.sites.length === 0) {
+      body.appendChild(el('div', 'empty', '还没有常用网站，点击右上角“编辑”添加'));
+      return;
+    }
+    var grid = el('div', 'sites');
+    for (var j = 0; j < state.sites.length; j++) {
+      var site = state.sites[j];
+      var link = el('a', 'site');
+      var url = normalizeUrl(site.url);
+      if (url) link.setAttribute('href', url);
+      link.appendChild(document.createTextNode(site.name || hostOf(site.url)));
+      link.appendChild(el('small', '', hostOf(site.url) || site.url));
+      grid.appendChild(link);
+    }
+    body.appendChild(grid);
+  }
+
+  function editRow(index) {
+    var site = editSites[index];
+    var row = el('div', 'edit-row');
+    var nameInput = el('input');
+    nameInput.type = 'text';
+    nameInput.placeholder = '名称';
+    nameInput.value = site.name || '';
+    nameInput.addEventListener('input', function () { editSites[index].name = nameInput.value; });
+    var urlInput = el('input', 'url');
+    urlInput.type = 'url';
+    urlInput.placeholder = 'https://example.com';
+    urlInput.value = site.url || '';
+    urlInput.addEventListener('input', function () { editSites[index].url = urlInput.value; });
+    var del = el('button', 'del', '删除');
+    del.type = 'button';
+    del.onclick = function () {
+      editSites.splice(index, 1);
+      renderSites();
+    };
+    row.appendChild(nameInput);
+    row.appendChild(urlInput);
+    row.appendChild(del);
+    return row;
+  }
+
+  function startEdit() {
+    editSites = cloneSites(state.sites);
+    editing = true;
+    showMsg('sites-msg', '', false);
+    renderSites();
+  }
+
+  function cancelEdit() {
+    editing = false;
+    editSites = [];
+    showMsg('sites-msg', '', false);
+    renderSites();
+  }
+
+  function saveEdit() {
+    var next = [];
+    for (var i = 0; i < editSites.length; i++) {
+      var name = String(editSites[i].name || '').trim();
+      var rawUrl = String(editSites[i].url || '').trim();
+      if (!name && !rawUrl) continue;
+      if (!rawUrl) {
+        showMsg('sites-msg', '第 ' + (i + 1) + ' 个网站缺少网址', false);
+        return;
+      }
+      var url = normalizeUrl(rawUrl);
+      if (!url) {
+        showMsg('sites-msg', '第 ' + (i + 1) + ' 个网站的网址格式不正确：' + rawUrl, false);
+        return;
+      }
+      next.push({ name: name || hostOf(url), url: url });
+    }
+    state.sites = next;
+    editing = false;
+    editSites = [];
+    renderSites();
+    showMsg('sites-msg', '常用网站已保存', true);
+    post({ type: 'SAVE_SITES', sites: next });
+  }
+
+  // ---- 投屏记录 ----
+
+  function renderHistory() {
+    var actions = $('history-actions');
+    var hint = $('history-device');
+    var body = $('history-body');
+    actions.textContent = '';
+    body.textContent = '';
+
+    if (state.device) {
+      hint.textContent = '当前设备：' + state.device + ' · 点击“一键投屏”直接发送到该设备';
+    } else {
+      hint.textContent = '未选择设备：请先在底部“设备”中选择 DLNA 设备，再回来一键投屏';
+    }
+
+    if (state.history.length === 0) {
+      body.appendChild(el('div', 'empty', '还没有投屏记录，投屏成功后会自动保存在这里，方便下次一键投屏'));
+      return;
+    }
+
+    var clear = el('button', 'pill danger', clearArmed ? '确认清空？' : '清空');
+    clear.type = 'button';
+    clear.onclick = onClearClick;
+    actions.appendChild(clear);
+
+    for (var i = 0; i < state.history.length; i++) body.appendChild(historyRow(state.history[i]));
+  }
+
+  function onClearClick() {
+    if (!clearArmed) {
+      clearArmed = true;
+      renderHistory();
+      if (clearTimer) clearTimeout(clearTimer);
+      clearTimer = setTimeout(function () {
+        clearArmed = false;
+        clearTimer = 0;
+        renderHistory();
+      }, 3000);
+      return;
+    }
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = 0;
+    clearArmed = false;
+    state.history = [];
+    renderHistory();
+    showMsg('history-msg', '投屏记录已清空', true);
+    post({ type: 'CLEAR_HISTORY' });
+  }
+
+  function historyRow(record) {
+    var item = el('div', 'hist-item');
+    var top = el('div', 'hist-top');
+    var kind = String(record.kind || '').toLowerCase();
+    var badge = el('span', 'badge', (kind || 'media').toUpperCase());
+    badge.style.background = KIND_COLORS[kind] || '#8E8E93';
+    top.appendChild(badge);
+    top.appendChild(el('span', 'hist-title', record.domain || hostOf(record.url) || '媒体'));
+    top.appendChild(el('span', 'hist-time', formatTime(record.castAt)));
+    item.appendChild(top);
+
+    var metaParts = [];
+    var duration = formatDuration(record.duration);
+    if (duration) metaParts.push('时长 ' + duration);
+    if (record.deviceName) metaParts.push('上次投到 ' + record.deviceName);
+    if (metaParts.length) item.appendChild(el('div', 'hist-meta', metaParts.join(' · ')));
+    item.appendChild(el('div', 'hist-url', record.url || ''));
+
+    var actions = el('div', 'hist-actions');
+    var cast = el('button', 'cast-btn', busy[record.id] ? '连接中…' : '一键投屏');
+    cast.type = 'button';
+    cast.disabled = !!busy[record.id];
+    cast.onclick = function () { castHistory(record); };
+    var del = el('button', 'del-btn', '删除');
+    del.type = 'button';
+    del.onclick = function () { deleteHistory(record.id); };
+    actions.appendChild(cast);
+    actions.appendChild(del);
+    item.appendChild(actions);
+    return item;
+  }
+
+  function castHistory(record) {
+    if (!record || !record.id || busy[record.id]) return;
+    busy[record.id] = true;
+    renderHistory();
+    showMsg('history-msg', '', false);
+    post({ type: 'CAST_HISTORY', id: record.id });
+    if (castTimers[record.id]) clearTimeout(castTimers[record.id]);
+    castTimers[record.id] = setTimeout(function () {
+      delete castTimers[record.id];
+      if (busy[record.id]) {
+        busy[record.id] = false;
+        renderHistory();
+        showMsg('history-msg', '投屏请求超时，请重试', false);
+      }
+    }, 20000);
+  }
+
+  function deleteHistory(id) {
+    var next = [];
+    for (var i = 0; i < state.history.length; i++) {
+      if (state.history[i].id !== id) next.push(state.history[i]);
+    }
+    state.history = next;
+    renderHistory();
+    post({ type: 'DELETE_HISTORY', id: id });
+  }
+
+  function onCastResult(id, ok, message) {
+    if (castTimers[id]) {
+      clearTimeout(castTimers[id]);
+      delete castTimers[id];
+    }
+    delete busy[id];
+    renderHistory();
+    if (ok) showMsg('history-msg', '已发送到设备', true);
+    else showMsg('history-msg', message || '投屏失败，请检查设备是否在线', false);
+  }
+
+  // 原生端在首页加载完成、数据变化或设备切换后调用 setState 推送最新数据
+  window.MT = {
+    setState: function (next) {
+      if (!next || typeof next !== 'object') return;
+      if (Object.prototype.toString.call(next.sites) === '[object Array]') {
+        var sites = [];
+        for (var i = 0; i < next.sites.length; i++) {
+          var s = next.sites[i] || {};
+          var url = normalizeUrl(s.url);
+          if (!url) continue;
+          sites.push({ name: String(s.name || '').trim() || hostOf(url), url: url });
+        }
+        state.sites = sites;
+      }
+      if (Object.prototype.toString.call(next.history) === '[object Array]') {
+        var history = [];
+        for (var j = 0; j < next.history.length; j++) {
+          var h = next.history[j] || {};
+          if (!h.id || !h.url) continue;
+          history.push({
+            id: String(h.id),
+            url: String(h.url),
+            audioUrl: String(h.audioUrl || ''),
+            kind: String(h.kind || ''),
+            domain: String(h.domain || ''),
+            duration: typeof h.duration === 'number' ? h.duration : 0,
+            deviceName: String(h.deviceName || ''),
+            castAt: typeof h.castAt === 'number' ? h.castAt : 0
+          });
+        }
+        state.history = history;
+      }
+      state.device = typeof next.device === 'string' ? next.device : '';
+      renderSites();
+      renderHistory();
+    },
+    onCastResult: function (id, ok, message) {
+      onCastResult(String(id || ''), !!ok, String(message || ''));
+    }
+  };
+
+  renderSites();
+  renderHistory();
+})();
+</script>
 </body>
 </html>
