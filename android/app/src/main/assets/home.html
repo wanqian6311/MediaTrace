@@ -44,6 +44,7 @@
   .hist-top { display: flex; align-items: center; gap: 8px; }
   .badge { font-size: 10px; font-weight: 700; color: #fff; padding: 2px 7px; border-radius: 5px; flex-shrink: 0; }
   .hist-title { font-size: 14px; font-weight: 600; color: #111; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rename-input { flex: 1; min-width: 0; height: 34px; border: 0; border-radius: 8px; background: #EAF4FF; padding: 0 10px; font-size: 13px; color: #111; font-family: inherit; outline: none; }
   .hist-time { font-size: 11px; color: #8E8E93; flex-shrink: 0; }
   .hist-meta { font-size: 11px; color: #6B6B70; margin-top: 4px; }
   .hist-url { font-size: 11px; color: #8E8E93; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -66,11 +67,11 @@
   <div class="card">
     <h2>使用步骤</h2>
     <ol class="steps">
-      <li>在顶部地址栏输入网址，或点击下方常用网站（点“编辑”可增删改）。</li>
-      <li>播放视频，底部“媒体”数字会显示已发现数量。</li>
+      <li>在顶部地址栏输入网址，或点击下方常用网站（默认 VidHub，点“编辑”可添加、修改、删除）。</li>
+      <li>在应用内打开视频并播放，底部“媒体”数字会显示已发现数量，同时自动记入“观看记录”。</li>
       <li>打开“媒体”，点击某个地址右侧的“投屏”。</li>
       <li>没有设备时，在“设备”页点击“刷新搜索”或手动添加。</li>
-      <li>投屏成功后自动记入“投屏记录”，下次点“一键投屏”即可再次发送。</li>
+      <li>投屏成功后自动记入“投屏记录”；观看记录和投屏记录都显示视频名称，可点“改名”手动修改。</li>
     </ol>
   </div>
 
@@ -81,6 +82,15 @@
     </div>
     <div id="sites-body"></div>
     <div class="msg" id="sites-msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>观看记录</h2>
+      <div class="head-actions" id="watch-actions"></div>
+    </div>
+    <div id="watch-body"></div>
+    <div class="msg" id="watch-msg"></div>
   </div>
 
   <div class="card">
@@ -103,24 +113,22 @@
 (function () {
   'use strict';
 
-  // 默认常用网站（与安卓 UserData.java、鸿蒙 UserData.ets 保持一致，tests/inject_test.js 会校验）
+  // 默认常用网站（与安卓 UserData.java、鸿蒙 UserData.ets 保持一致，tests/home_test.js 会校验）
   var DEFAULT_SITES = [
-    { name: '哔哩哔哩', url: 'https://www.bilibili.com/' },
-    { name: '腾讯视频', url: 'https://v.qq.com/' },
-    { name: '芒果 TV', url: 'https://www.mgtv.com/' },
-    { name: '优酷', url: 'https://www.youku.com/' },
-    { name: '抖音', url: 'https://www.douyin.com/' },
-    { name: 'YouTube', url: 'https://m.youtube.com/' }
+    { name: 'VidHub', url: 'https://vidhub1.cc/' }
   ];
   var KIND_COLORS = { m3u8: '#FF8A00', mp4: '#007AFF', flv: '#FF3B30', m4s: '#AF52DE', stream: '#5856D6', youtube: '#FF2D55' };
 
-  var state = { sites: cloneSites(DEFAULT_SITES), history: [], device: '' };
+  var state = { sites: cloneSites(DEFAULT_SITES), watch: [], history: [], device: '' };
   var editing = false;
   var editSites = [];
   var busy = {};
   var castTimers = {};
   var clearArmed = false;
   var clearTimer = 0;
+  var watchClearArmed = false;
+  var watchClearTimer = 0;
+  var renaming = null;
   var msgTimers = {};
 
   function $(id) { return document.getElementById(id); }
@@ -209,6 +217,74 @@
     var s = total % 60;
     var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
     return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+  }
+
+  // 记录展示用视频名称：优先手动/自动标题，其次域名
+  function recordTitle(record) {
+    var title = String(record && record.title !== undefined && record.title !== null ? record.title : '').trim();
+    if (title) return title;
+    var domain = String(record && record.domain ? record.domain : '').trim();
+    if (domain) return domain;
+    var host = hostOf(record && (record.pageUrl || record.url) ? (record.pageUrl || record.url) : '');
+    return host || '未命名视频';
+  }
+
+  function kindBadge(record, fallback) {
+    var kind = String(record.kind || '').toLowerCase();
+    var badge = el('span', 'badge', (kind || fallback).toUpperCase());
+    badge.style.background = KIND_COLORS[kind] || '#8E8E93';
+    return badge;
+  }
+
+  function startRename(kind, record) {
+    renaming = { kind: kind, id: record.id, value: recordTitle(record) };
+    showMsg(kind === 'watch' ? 'watch-msg' : 'history-msg', '', false);
+    if (kind === 'watch') renderWatch(); else renderHistory();
+  }
+
+  function cancelRename() {
+    renaming = null;
+    renderWatch();
+    renderHistory();
+  }
+
+  function commitRename(kind) {
+    if (!renaming || renaming.kind !== kind) return;
+    var title = String(renaming.value === undefined || renaming.value === null ? '' : renaming.value).replace(/\s+/g, ' ').trim();
+    var msgId = kind === 'watch' ? 'watch-msg' : 'history-msg';
+    if (!title) {
+      showMsg(msgId, '视频名称不能为空', false);
+      return;
+    }
+    if (title.length > 80) title = title.substring(0, 80).trim();
+    var id = renaming.id;
+    var list = kind === 'watch' ? state.watch : state.history;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        list[i].title = title;
+        list[i].titleEdited = true;
+        break;
+      }
+    }
+    renaming = null;
+    if (kind === 'watch') {
+      renderWatch();
+      showMsg(msgId, '视频名称已修改', true);
+      post({ type: 'RENAME_WATCH', id: id, title: title });
+    } else {
+      renderHistory();
+      showMsg(msgId, '视频名称已修改', true);
+      post({ type: 'RENAME_HISTORY', id: id, title: title });
+    }
+  }
+
+  function renameEditor(kind, record) {
+    var input = el('input', 'rename-input');
+    input.type = 'text';
+    input.placeholder = '输入视频名称';
+    input.value = renaming.value;
+    input.addEventListener('input', function () { renaming.value = input.value; });
+    return input;
   }
 
   // ---- 常用网站 ----
@@ -347,6 +423,115 @@
     post({ type: 'SAVE_SITES', sites: next });
   }
 
+  // ---- 观看记录 ----
+
+  function renderWatch() {
+    var actions = $('watch-actions');
+    var body = $('watch-body');
+    actions.textContent = '';
+    body.textContent = '';
+
+    if (state.watch.length === 0) {
+      body.appendChild(el('div', 'empty', '还没有观看记录：在应用内打开视频并播放后，会自动按视频名称保存在这里，可点“改名”修改'));
+      return;
+    }
+
+    var clear = el('button', 'pill danger', watchClearArmed ? '确认清空？' : '清空');
+    clear.type = 'button';
+    clear.onclick = onWatchClearClick;
+    actions.appendChild(clear);
+
+    for (var i = 0; i < state.watch.length; i++) body.appendChild(watchRow(state.watch[i]));
+  }
+
+  function onWatchClearClick() {
+    if (!watchClearArmed) {
+      watchClearArmed = true;
+      renderWatch();
+      if (watchClearTimer) clearTimeout(watchClearTimer);
+      watchClearTimer = setTimeout(function () {
+        watchClearArmed = false;
+        watchClearTimer = 0;
+        renderWatch();
+      }, 3000);
+      return;
+    }
+    if (watchClearTimer) clearTimeout(watchClearTimer);
+    watchClearTimer = 0;
+    watchClearArmed = false;
+    state.watch = [];
+    renaming = null;
+    renderWatch();
+    showMsg('watch-msg', '观看记录已清空', true);
+    post({ type: 'CLEAR_WATCH' });
+  }
+
+  function watchRow(record) {
+    var item = el('div', 'hist-item');
+    var isRenaming = renaming && renaming.kind === 'watch' && renaming.id === record.id;
+    var top = el('div', 'hist-top');
+    top.appendChild(kindBadge(record, 'video'));
+    if (isRenaming) {
+      top.appendChild(renameEditor('watch', record));
+      top.appendChild(el('span', 'hist-time', formatTime(record.watchedAt)));
+      item.appendChild(top);
+      var editActions = el('div', 'hist-actions');
+      var save = el('button', 'cast-btn', '保存');
+      save.type = 'button';
+      save.onclick = function () { commitRename('watch'); };
+      var cancel = el('button', 'del-btn', '取消');
+      cancel.type = 'button';
+      cancel.onclick = cancelRename;
+      editActions.appendChild(save);
+      editActions.appendChild(cancel);
+      item.appendChild(editActions);
+      return item;
+    }
+    top.appendChild(el('span', 'hist-title', recordTitle(record)));
+    top.appendChild(el('span', 'hist-time', formatTime(record.watchedAt)));
+    item.appendChild(top);
+
+    var metaParts = [];
+    if (record.domain) metaParts.push(record.domain);
+    var duration = formatDuration(record.duration);
+    if (duration) metaParts.push('时长 ' + duration);
+    if (metaParts.length) item.appendChild(el('div', 'hist-meta', metaParts.join(' · ')));
+    if (record.pageUrl || record.url) item.appendChild(el('div', 'hist-url', record.pageUrl || record.url));
+
+    var actions = el('div', 'hist-actions');
+    var open = el('button', 'cast-btn', '打开观看');
+    open.type = 'button';
+    open.onclick = function () { openWatch(record); };
+    var rename = el('button', 'del-btn', '改名');
+    rename.type = 'button';
+    rename.onclick = function () { startRename('watch', record); };
+    var del = el('button', 'del-btn', '删除');
+    del.type = 'button';
+    del.onclick = function () { deleteWatch(record.id); };
+    actions.appendChild(open);
+    actions.appendChild(rename);
+    actions.appendChild(del);
+    item.appendChild(actions);
+    return item;
+  }
+
+  function openWatch(record) {
+    if (!record || !record.id) return;
+    showMsg('watch-msg', '', false);
+    post({ type: 'OPEN_WATCH', id: record.id });
+  }
+
+  function deleteWatch(id) {
+    var next = [];
+    for (var i = 0; i < state.watch.length; i++) {
+      if (state.watch[i].id !== id) next.push(state.watch[i]);
+    }
+    state.watch = next;
+    if (renaming && renaming.kind === 'watch' && renaming.id === id) renaming = null;
+    renderWatch();
+    post({ type: 'DELETE_WATCH', id: id });
+  }
+
   // ---- 投屏记录 ----
 
   function renderHistory() {
@@ -391,6 +576,7 @@
     clearTimer = 0;
     clearArmed = false;
     state.history = [];
+    renaming = null;
     renderHistory();
     showMsg('history-msg', '投屏记录已清空', true);
     post({ type: 'CLEAR_HISTORY' });
@@ -398,12 +584,26 @@
 
   function historyRow(record) {
     var item = el('div', 'hist-item');
+    var isRenaming = renaming && renaming.kind === 'cast' && renaming.id === record.id;
     var top = el('div', 'hist-top');
-    var kind = String(record.kind || '').toLowerCase();
-    var badge = el('span', 'badge', (kind || 'media').toUpperCase());
-    badge.style.background = KIND_COLORS[kind] || '#8E8E93';
-    top.appendChild(badge);
-    top.appendChild(el('span', 'hist-title', record.domain || hostOf(record.url) || '媒体'));
+    top.appendChild(kindBadge(record, 'media'));
+    if (isRenaming) {
+      top.appendChild(renameEditor('cast', record));
+      top.appendChild(el('span', 'hist-time', formatTime(record.castAt)));
+      item.appendChild(top);
+      var editActions = el('div', 'hist-actions');
+      var save = el('button', 'cast-btn', '保存');
+      save.type = 'button';
+      save.onclick = function () { commitRename('cast'); };
+      var cancel = el('button', 'del-btn', '取消');
+      cancel.type = 'button';
+      cancel.onclick = cancelRename;
+      editActions.appendChild(save);
+      editActions.appendChild(cancel);
+      item.appendChild(editActions);
+      return item;
+    }
+    top.appendChild(el('span', 'hist-title', recordTitle(record)));
     top.appendChild(el('span', 'hist-time', formatTime(record.castAt)));
     item.appendChild(top);
 
@@ -419,10 +619,14 @@
     cast.type = 'button';
     cast.disabled = !!busy[record.id];
     cast.onclick = function () { castHistory(record); };
+    var rename = el('button', 'del-btn', '改名');
+    rename.type = 'button';
+    rename.onclick = function () { startRename('cast', record); };
     var del = el('button', 'del-btn', '删除');
     del.type = 'button';
     del.onclick = function () { deleteHistory(record.id); };
     actions.appendChild(cast);
+    actions.appendChild(rename);
     actions.appendChild(del);
     item.appendChild(actions);
     return item;
@@ -451,6 +655,7 @@
       if (state.history[i].id !== id) next.push(state.history[i]);
     }
     state.history = next;
+    if (renaming && renaming.kind === 'cast' && renaming.id === id) renaming = null;
     renderHistory();
     post({ type: 'DELETE_HISTORY', id: id });
   }
@@ -487,6 +692,8 @@
           if (!h.id || !h.url) continue;
           history.push({
             id: String(h.id),
+            title: String(h.title || ''),
+            titleEdited: !!h.titleEdited,
             url: String(h.url),
             audioUrl: String(h.audioUrl || ''),
             kind: String(h.kind || ''),
@@ -498,8 +705,28 @@
         }
         state.history = history;
       }
+      if (Object.prototype.toString.call(next.watch) === '[object Array]') {
+        var watch = [];
+        for (var k = 0; k < next.watch.length; k++) {
+          var w = next.watch[k] || {};
+          if (!w.id || (!w.pageUrl && !w.url)) continue;
+          watch.push({
+            id: String(w.id),
+            title: String(w.title || ''),
+            titleEdited: !!w.titleEdited,
+            pageUrl: String(w.pageUrl || ''),
+            url: String(w.url || ''),
+            kind: String(w.kind || ''),
+            domain: String(w.domain || ''),
+            duration: typeof w.duration === 'number' ? w.duration : 0,
+            watchedAt: typeof w.watchedAt === 'number' ? w.watchedAt : 0
+          });
+        }
+        state.watch = watch;
+      }
       state.device = typeof next.device === 'string' ? next.device : '';
       renderSites();
+      renderWatch();
       renderHistory();
     },
     onCastResult: function (id, ok, message) {
@@ -508,6 +735,7 @@
   };
 
   renderSites();
+  renderWatch();
   renderHistory();
 })();
 </script>

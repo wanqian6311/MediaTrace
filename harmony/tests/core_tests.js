@@ -8,7 +8,7 @@ const { MediaCore } = require('./build/out/MediaCore');
 const { DlnaCore } = require('./build/out/DlnaCore');
 const { MediaStore, DashEntry } = require('./build/out/MediaStore');
 const { AdBlocker } = require('./build/out/AdBlocker');
-const { UserData, FavoriteSite, CastRecord } = require('./build/out/UserData');
+const { UserData, FavoriteSite, CastRecord, WatchRecord } = require('./build/out/UserData');
 let passed = 0;
 function eq(name, actual, expected) {
   try { assert.deepStrictEqual(actual, expected); passed++; }
@@ -168,11 +168,21 @@ ok('adblock bundled empty page', builtIn.cosmeticScript('').includes('.adsbygoog
 
 // ---- UserData（常用网站与投屏记录） ----
 const defaults = UserData.defaultSites();
-eq('sites default count', defaults.length, 6);
-ok('sites default first', defaults[0].name === '哔哩哔哩' && defaults[0].url === 'https://www.bilibili.com/');
-ok('sites default last', defaults[5].name === 'YouTube' && defaults[5].url === 'https://m.youtube.com/');
+eq('sites default count', defaults.length, 1);
+ok('sites default first', defaults[0].name === 'VidHub' && defaults[0].url === 'https://vidhub1.cc/');
 const homeHtml = fs.readFileSync(path.join(__dirname, '../entry/src/main/resources/rawfile/home.html'), 'utf8');
 ok('sites default matches home.html', defaults.every((s) => homeHtml.includes("'" + s.url + "'") && homeHtml.includes("'" + s.name + "'")));
+const oldDefaultSites = [
+  new FavoriteSite('哔哩哔哩', 'https://www.bilibili.com/'),
+  new FavoriteSite('腾讯视频', 'https://v.qq.com/'),
+  new FavoriteSite('芒果 TV', 'https://www.mgtv.com/'),
+  new FavoriteSite('优酷', 'https://www.youku.com/'),
+  new FavoriteSite('抖音', 'https://www.douyin.com/'),
+  new FavoriteSite('YouTube', 'https://m.youtube.com/')
+];
+ok('sites legacy default old list', UserData.isLegacyDefaultSites(oldDefaultSites));
+ok('sites legacy default custom list not legacy', !UserData.isLegacyDefaultSites(oldDefaultSites.concat([new FavoriteSite('VidHub', 'https://vidhub1.cc/')])));
+ok('sites legacy default new default not legacy', !UserData.isLegacyDefaultSites(defaults));
 eq('site url add https', UserData.normalizeSiteUrl('bilibili.com'), 'https://bilibili.com');
 eq('site url trim', UserData.normalizeSiteUrl('  https://v.qq.com/  '), 'https://v.qq.com/');
 eq('site url protocol relative', UserData.normalizeSiteUrl('//example.com/a'), 'https://example.com/a');
@@ -257,6 +267,89 @@ const dupA = new CastRecord(); dupA.url = rec1.url; dupA.deviceName = 'A';
 const dupB = new CastRecord(); dupB.url = rec1.url; dupB.deviceName = 'B';
 const dedupedHistory = UserData.normalizeHistory([dupA, dupB]);
 ok('history normalize dedupe', dedupedHistory.length === 1 && dedupedHistory[0].deviceName === 'A');
+
+// ---- 视频名称（投屏记录） ----
+const titled = new CastRecord();
+titled.url = 'https://cdn.test/title.m3u8';
+titled.kind = 'm3u8';
+titled.title = '  短剧 第 1 集  ';
+const titledHistory = UserData.recordCast([], titled);
+ok('history title trimmed', titledHistory[0].title === '短剧 第 1 集' && titledHistory[0].titleEdited === false);
+const untitled = new CastRecord();
+untitled.url = 'https://cdn.test/no-title.mp4';
+untitled.kind = 'mp4';
+eq('history title fallback domain', UserData.recordCast([], untitled)[0].title, 'cdn.test');
+eq('history title capped', UserData.normalizeTitle('剧'.repeat(100), '').length, 80);
+eq('history title blank fallback', UserData.normalizeTitle('   ', ''), '未命名视频');
+const renamedCast = UserData.renameCast(titledHistory, titledHistory[0].id, '  我的剧名  ');
+ok('history rename sets title', renamedCast[0].title === '我的剧名' && renamedCast[0].titleEdited === true);
+eq('history rename keeps others', UserData.renameCast(titledHistory, 'missing', 'X')[0].title, '短剧 第 1 集');
+eq('history rename empty falls back', UserData.renameCast(titledHistory, titledHistory[0].id, '   ')[0].title, '短剧 第 1 集');
+const recast = new CastRecord();
+recast.url = titled.url;
+recast.kind = 'm3u8';
+recast.title = '自动标题';
+const afterRecast = UserData.recordCast(renamedCast, recast);
+ok('history recast keeps edited title', afterRecast[0].title === '我的剧名' && afterRecast[0].titleEdited === true);
+const afterAutoRecast = UserData.recordCast(titledHistory, recast);
+ok('history recast updates auto title', afterAutoRecast[0].title === '自动标题' && afterAutoRecast[0].titleEdited === false);
+
+// ---- 观看记录（WatchRecord） ----
+const watch1 = new WatchRecord();
+watch1.pageUrl = 'https://vidhub1.cc/v/1';
+watch1.title = '短剧 第 1 集';
+watch1.url = 'https://cdn.test/1.m3u8';
+watch1.kind = 'm3u8';
+watch1.duration = 125;
+watch1.watchedAt = 5000;
+let watchHistory = UserData.recordWatch([], watch1);
+eq('watch record added', watchHistory.length, 1);
+ok('watch record id from page url', watchHistory[0].id === UserData.recordId(watch1.pageUrl));
+eq('watch record domain fallback', watchHistory[0].domain, 'vidhub1.cc');
+eq('watch record title kept', watchHistory[0].title, '短剧 第 1 集');
+const watch2 = new WatchRecord();
+watch2.pageUrl = 'https://vidhub1.cc/v/2';
+watch2.title = '短剧 第 2 集';
+watch2.watchedAt = 6000;
+watchHistory = UserData.recordWatch(watchHistory, watch2);
+ok('watch newest first', watchHistory.length === 2 && watchHistory[0].pageUrl === 'https://vidhub1.cc/v/2');
+const watchAgain = new WatchRecord();
+watchAgain.pageUrl = watch1.pageUrl;
+watchAgain.title = '短剧 第 1 集（新标题）';
+watchAgain.watchedAt = 7000;
+watchHistory = UserData.recordWatch(watchHistory, watchAgain);
+ok('watch dedupe moves to front', watchHistory.length === 2 && watchHistory[0].pageUrl === watch1.pageUrl
+  && watchHistory[0].watchedAt === 7000 && watchHistory[0].title === '短剧 第 1 集（新标题）');
+const renamedWatch = UserData.renameWatch(watchHistory, watchHistory[0].id, '  我改的名字 ');
+ok('watch rename sets title', renamedWatch[0].title === '我改的名字' && renamedWatch[0].titleEdited === true);
+const watchRecast = new WatchRecord();
+watchRecast.pageUrl = watch1.pageUrl;
+watchRecast.title = '自动标题';
+watchRecast.watchedAt = 8000;
+const afterWatchRecast = UserData.recordWatch(renamedWatch, watchRecast);
+ok('watch recast keeps edited title', afterWatchRecast[0].title === '我改的名字' && afterWatchRecast[0].titleEdited === true
+  && afterWatchRecast[0].watchedAt === 8000);
+const untitledWatch = new WatchRecord();
+untitledWatch.pageUrl = watch1.pageUrl;
+eq('watch title fallback domain', UserData.recordWatch([], untitledWatch)[0].title, 'vidhub1.cc');
+eq('watch empty ignored', UserData.recordWatch(watchHistory, new WatchRecord()).length, 2);
+ok('watch find', UserData.findWatch(watchHistory, UserData.recordId(watch1.pageUrl)) !== null && UserData.findWatch(watchHistory, 'missing') === null);
+const removedWatch = UserData.removeWatch(watchHistory, UserData.recordId(watch1.pageUrl));
+ok('watch remove', removedWatch.length === 1 && removedWatch[0].pageUrl === 'https://vidhub1.cc/v/2');
+const manyWatch = [];
+for (let i = 0; i < 35; i++) {
+  const w = new WatchRecord();
+  w.pageUrl = 'https://vidhub1.cc/v/' + i;
+  w.title = '剧 ' + i;
+  manyWatch.push(w);
+}
+const cappedWatch = UserData.normalizeWatchHistory(manyWatch);
+ok('watch cap 30', cappedWatch.length === 30 && cappedWatch[0].pageUrl === 'https://vidhub1.cc/v/0');
+eq('watch normalize skips empty', UserData.normalizeWatchHistory([new WatchRecord()]).length, 0);
+const dupWatchA = new WatchRecord(); dupWatchA.pageUrl = watch1.pageUrl; dupWatchA.title = 'A';
+const dupWatchB = new WatchRecord(); dupWatchB.pageUrl = watch1.pageUrl; dupWatchB.title = 'B';
+const dedupedWatch = UserData.normalizeWatchHistory([dupWatchA, dupWatchB]);
+ok('watch normalize dedupe', dedupedWatch.length === 1 && dedupedWatch[0].title === 'A');
 
 // ---- MediaStore ----
 const store = new MediaStore(() => {});

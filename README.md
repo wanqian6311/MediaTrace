@@ -26,8 +26,9 @@
 | 新增鸿蒙端 | `harmony/`：HarmonyOS NEXT（API 12 / 5.0.0 及以上）Stage 模型 ArkTS 工程。ArkWeb 内置浏览器 + `onInterceptRequest` 请求捕获 + UDP SSDP 搜索 + HTTP SOAP 投屏。 |
 | 方法移植 | 上游 `background.js` 的 `webRequest` 监听 → 两端请求拦截（`shouldInterceptRequest` / `onInterceptRequest`）；`src/content.js` + `src/adapters/traffic-main.js` → 共用注入脚本 `inject.js`；`src/core/media.js` / `dlna.js` → `MediaCore` / `DlnaCore`；`native-host` 的 SSDP / SOAP → `DlnaClient`；`background.js` 的归组 / 配对 / 清空抑制 → `MediaStore`；`src/popup/*` → 移动端底部面板。 |
 | 新增广告拦截 | 两端内置 `AdBlocker` 引擎与共用规则文件 `adblock.txt`（AdGuard / Adblock Plus 语法子集，165 条）：请求阶段拦截广告 / 追踪请求（主文档与媒体地址永不拦截），并注入 CSS + `MutationObserver` 隐藏广告元素；界面可开关并统计拦截数量。 |
-| 新增常用网站编辑 | 首页“常用网站”默认 6 个视频站点，点击“编辑”可手动**添加、修改、删除、恢复默认**，网址自动补全 `https://` 并校验，最多 30 个，保存在本地。 |
-| 新增投屏记录 | 每次投屏成功自动记录媒体地址、类型、时长、请求头与设备；首页“投屏记录”位于常用网站下方，显示时间、上次投屏设备与当前设备，可**一键投屏**、删除单条或清空（同一地址只保留最新一条，最多 30 条）。 |
+| 新增常用网站编辑 | 首页“常用网站”默认仅保留 **VidHub（<https://vidhub1.cc/>）**，点击“编辑”可手动**添加、修改、删除、恢复默认**，网址自动补全 `https://` 并校验，最多 30 个，保存在本地；旧版本保存的默认 6 个站点在升级后自动迁移为新的默认站点。 |
+| 新增观看记录 | 在应用内打开视频并播放后自动记录（页面地址、视频名称、类型、时长、时间），首页“观看记录”位于常用网站下方，显示**视频名称**（取页面标题），可 **打开观看**、**改名**、删除单条或清空（同一页面只保留最新一条，最多 30 条）；手动改过的名称不会被再次观看覆盖。 |
+| 新增投屏记录 | 每次投屏成功自动记录媒体地址、**视频名称**、类型、时长、请求头与设备；首页“投屏记录”位于观看记录下方，显示视频名称、时间、上次投屏设备与当前设备，可**一键投屏**、**改名**、删除单条或清空（同一地址只保留最新一条，最多 30 条）。 |
 | 移除上游内容 | 移除浏览器扩展（`manifest.json`、`src/`、`background.js` 等）、Safari 工程、Windows Native Host 与安装脚本；这些功能由移动端应用内的浏览器与投屏模块替代。 |
 | 工程化 | 新增 GitHub Actions 自动测试、构建 APK、打包鸿蒙源码并在推送 `v*` 标签时自动发布 Release；新增固定调试签名、`VERSION` 版本管理、核心库单元测试与首页交互沙箱测试。 |
 
@@ -42,6 +43,7 @@ flowchart LR
     C --> D[SSDP 搜索或手动添加 DLNA 设备]
     D --> E[电视播放，底部控制条进度 / 快进 / 停止]
     C --> F[首页投屏记录：一键投屏]
+    A --> G[首页观看记录：视频名称 / 改名 / 打开观看]
 ```
 
 - **内置浏览器**：地址栏（网址或搜索词）、前进 / 后退 / 刷新 / 首页、进度条、JS 弹窗处理，首页内置常用视频站点入口。
@@ -49,8 +51,10 @@ flowchart LR
 - **媒体列表**：类型徽标、时长 / 清晰度 / 直播标识、解析状态、**投屏**、**复制地址**、**清空**。
 - **投屏设备**：SSDP 自动搜索（附搜索日志）、手动添加 `description.xml` 或 AVTransport Control URL、记住设备、**下一集投屏**。
 - **投屏控制**：进度同步（每 4 秒 `GetPositionInfo`）、拖动快进（`Seek REL_TIME`）、停止（`Stop`）。
-- **常用网站**：首页“常用网站”可手动编辑（增删改、恢复默认），本地持久化；修改后自动同步到安卓 / 鸿蒙原生端保存。
-- **投屏记录**：首页“投屏记录”保存成功投屏过的媒体（含地址、类型、时长、请求头与上次设备），点击 **一键投屏** 直接发送到当前选择的设备；支持删除单条与清空。
+- **常用网站**：默认仅保留 VidHub（<https://vidhub1.cc/>），首页“常用网站”可手动编辑（添加、修改、删除、恢复默认），本地持久化；修改后自动同步到安卓 / 鸿蒙原生端保存。
+- **应用内观看**：内置浏览器直接播放视频网页，播放时自动记录观看历史，无需离开应用即可观看或投屏。
+- **观看记录**：首页“观看记录”按**视频名称**（取页面标题，可手动修改）保存看过的视频，支持 **打开观看**（回到页面继续看）、**改名**、删除与清空。
+- **投屏记录**：首页“投屏记录”保存成功投屏过的媒体（含视频名称、地址、类型、时长、请求头与上次设备），显示视频名称且支持 **改名**；点击 **一键投屏** 直接发送到当前选择的设备；支持删除单条与清空。
 - **广告拦截（去广告）**：内置 AdGuard / Adblock Plus 语法子集的精简规则（165 条：广告与追踪域名、通配符路径、通用与站点专用元素隐藏选择器）。请求拦截阶段直接屏蔽广告 / 追踪请求，同时注入 CSS 与 DOM 监听隐藏广告占位元素；安卓与鸿蒙共用同一份规则文件 `adblock.txt`，可在界面开关（默认开启）并查看已拦截数量。
 
 > **不支持 DRM 网页**：只展示网页已经访问的普通媒体地址，不支持受 DRM（数字版权管理）保护的视频，也不会绕过 DRM、登录验证或网站访问控制。
@@ -67,13 +71,14 @@ flowchart LR
 
 ## 使用步骤
 
-1. 打开 App，在顶部地址栏输入视频网站地址，或点击首页 **常用网站** 入口，开始播放视频。
-2. **编辑常用网站**：在首页“常用网站”卡片右上角点 **编辑**，修改名称 / 网址、点 **删除** 移除、点 **＋ 添加网站** 新增、点 **恢复默认** 还原默认 6 个站点，最后点 **保存**。网址可只填 `bilibili.com` 这类域名（自动补全 `https://`）。
+1. 打开 App，在顶部地址栏输入视频网站地址，或点击首页 **常用网站** 中的 **VidHub**（<https://vidhub1.cc/>）在应用内打开并播放视频。
+2. **编辑常用网站**：在首页“常用网站”卡片右上角点 **编辑**，修改名称 / 网址、点 **删除** 移除、点 **＋ 添加网站** 新增、点 **恢复默认** 还原为仅 VidHub，最后点 **保存**。网址可只填 `example.com` 这类域名（自动补全 `https://`）。
 3. 点击底部 **媒体 (n)** 打开媒体面板，选择地址点击 **投屏**；或点击 **复制地址** 自行使用。
 4. 首次投屏先选择设备：底部 **设备** → **刷新搜索**（手机与电视需在同一局域网）；搜不到时展开 **手动添加设备**，填写设备名和 `description.xml`（如 `http://192.168.0.112:9030/description.xml`）。
 5. 投屏成功后底部出现控制条，可查看进度、拖动快进、停止；勾选 **下一集投屏** 后，页面切集发现新地址会自动投到所选设备。
-6. **投屏记录一键投屏**：每次投屏成功后会自动记入首页“投屏记录”（位于常用网站下方）。下次在首页确认当前设备（卡片上方会显示“当前设备：xxx”），点击记录右侧的 **一键投屏** 即可再次发送到该设备；未选择设备时会提示并打开设备面板。记录可单条 **删除**，或点 **清空** 后再次确认清空全部。
-7. 去广告：安卓在底部 **媒体 (n)** 面板顶部的 **广告拦截** 开关、鸿蒙在底部栏的 **去广告** 按钮切换（默认开启），面板中显示已拦截的广告请求数量；切换后会刷新当前页面。
+6. **观看记录**：在应用内播放视频后会自动记入首页“观看记录”（位于常用网站下方），显示视频名称（页面标题）；点 **打开观看** 回到该页面继续观看，点 **改名** 可手动修改视频名称，也可单条 **删除** 或 **清空**。
+7. **投屏记录一键投屏**：每次投屏成功后会自动记入首页“投屏记录”（位于观看记录下方），同样显示视频名称并支持 **改名**。下次在首页确认当前设备（卡片上方会显示“当前设备：xxx”），点击记录右侧的 **一键投屏** 即可再次发送到该设备；未选择设备时会提示并打开设备面板。记录可单条 **删除**，或点 **清空** 后再次确认清空全部。
+8. 去广告：安卓在底部 **媒体 (n)** 面板顶部的 **广告拦截** 开关、鸿蒙在底部栏的 **去广告** 按钮切换（默认开启），面板中显示已拦截的广告请求数量；切换后会刷新当前页面。
 
 ## 仓库结构
 
@@ -82,7 +87,7 @@ flowchart LR
 ├── android/                     # 安卓版（纯 Java，无 AndroidX / 第三方依赖）
 │   ├── app/src/main/            # 清单、Java 源码、assets（inject.js / home.html / adblock.txt）、res 资源
 │   ├── keystore/                # 调试签名（用于 CI 与本地产出签名一致的 APK）
-│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（175 项断言，含 AdBlocker、UserData）
+│   ├── tests/CoreTests.java     # 核心库 JVM 单元测试（201 项断言，含 AdBlocker、UserData、观看/投屏记录）
 │   ├── tools/build_apk.sh       # 不依赖 Gradle 的 APK 构建脚本
 │   ├── tools/test_core.sh       # 运行核心库单元测试
 │   └── README.md                # 安卓端详细说明
@@ -90,10 +95,10 @@ flowchart LR
 │   ├── entry/src/main/ets/      # core 核心库（MediaCore / DlnaCore / DlnaClient / MediaStore / AdBlocker / UserData / Prefs）
 │   ├── entry/src/main/ets/pages/Index.ets   # 主页面（ArkWeb + 面板 + 投屏控制）
 │   ├── entry/src/main/resources/rawfile/    # inject.js / home.html / adblock.txt（与安卓端保持一致）
-│   ├── tests/                   # 桌面 Node 严格类型检查 + 139 项核心行为测试
+│   ├── tests/                   # 桌面 Node 严格类型检查 + 165 项核心行为测试
 │   └── README.md                # 鸿蒙端详细说明
 ├── tests/inject_test.js         # 共用资源（inject.js / home.html / adblock.txt）的 Node 沙箱与一致性测试
-├── tests/home_test.js           # 首页交互测试（常用网站编辑、投屏记录一键投屏、桥消息与双端一致性）
+├── tests/home_test.js           # 首页交互测试（常用网站编辑、观看记录、投屏记录、视频名称改名、桥消息与双端一致性）
 ├── .github/workflows/release.yml  # CI：测试 → 打包 APK / 鸿蒙源码包 → 发布 Release
 ├── .github/release-notes.md     # Release 说明模板
 └── VERSION                      # 版本号（安卓 versionName / versionCode 与产物命名唯一来源）
@@ -119,13 +124,13 @@ flowchart LR
 
 ```bash
 # 核心库单元测试（不需要 Android SDK）
-bash android/tools/test_core.sh          # 175 项断言
+bash android/tools/test_core.sh          # 201 项断言
 
 # 注入脚本与双端资源一致性测试（需要 Node.js 18+）
-node tests/inject_test.js                # 13 项断言
+node tests/inject_test.js                # 15 项断言
 
-# 首页交互测试（常用网站编辑、投屏记录、桥消息一致性）
-node tests/home_test.js                  # 70 项断言
+# 首页交互测试（常用网站编辑、观看记录、投屏记录、视频名称改名、桥消息一致性）
+node tests/home_test.js                  # 117 项断言
 
 # 构建并签名 APK（不依赖 Gradle；版本号读取根目录 VERSION）
 ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
@@ -140,7 +145,7 @@ ANDROID_HOME=/path/to/Android/Sdk bash android/tools/build_apk.sh
 ### 鸿蒙
 
 ```bash
-# 桌面 Node 测试（严格类型检查 + 139 项核心行为测试，首次运行会安装 typescript）
+# 桌面 Node 测试（严格类型检查 + 165 项核心行为测试，首次运行会安装 typescript）
 bash harmony/tests/run_tests.sh
 ```
 
@@ -152,28 +157,28 @@ bash harmony/tests/run_tests.sh
 
 | 触发 | 行为 |
 | --- | --- |
-| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 175 项测试、注入脚本 13 项测试、首页 70 项测试、鸿蒙类型检查与 139 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
-| `push` 标签 `v*`（如 `v1.0.21`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
+| `push` 到 `main`、`pull_request`、手动 `workflow_dispatch` | 运行安卓 201 项测试、注入脚本 15 项测试、首页 117 项测试、鸿蒙类型检查与 165 项测试；构建 APK 并上传 Artifacts；打包鸿蒙源码 zip |
+| `push` 标签 `v*`（如 `v1.0.22`） | 在上述任务全部通过后，自动创建 / 更新 GitHub Release，并上传 `MediaTrace-Android.apk`、`MediaTrace-Harmony-Source-<tag>.zip`、`SHA256SUMS.txt`，说明正文由 `.github/release-notes.md` 与自动生成的提交记录组成 |
 
 **发版流程：**
 
 ```bash
-# 1. 修改根目录 VERSION（例如 1.0.20 → 1.0.21）
+# 1. 修改根目录 VERSION（例如 1.0.21 → 1.0.22）
 # 2. 提交并推送
-git add -A && git commit -m "Release v1.0.21"
+git add -A && git commit -m "Release v1.0.22"
 git push origin main
 # 3. 打标签并推送，触发自动打包与 Release 发布
-git tag v1.0.21
-git push origin v1.0.21
+git tag v1.0.22
+git push origin v1.0.22
 ```
 
 工作流只需要仓库自带的 `GITHUB_TOKEN`（`permissions: contents: write`），无需额外 Secrets。若某个标签的构建失败，修复后删除远端标签并重新推送同一标签即可重新触发。
 
 ## 验证状态
 
-- 安卓：核心库 175 项 JVM 断言（含广告拦截引擎、内置规则校验、常用网站与投屏记录逻辑）、注入脚本 13 项断言、首页交互 70 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
-- 鸿蒙：7 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，139 项行为测试通过（含广告拦截引擎与生成脚本的模拟 DOM 执行测试、常用网站与投屏记录逻辑）；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
-- 首页 `home.html` 通过 Node 模拟 DOM 验证了常用网站增删改 / 恢复默认 / 非法地址拦截、投屏记录一键投屏 / 失败提示 / 删除 / 二次确认清空，以及首页与安卓 / 鸿蒙桥消息和默认站点的一致性。
+- 安卓：核心库 201 项 JVM 断言（含广告拦截引擎、内置规则校验、常用网站、观看记录与投屏记录、视频名称修改逻辑）、注入脚本 15 项断言、首页交互 117 项断言全部通过；本机与 GitHub Actions 均使用 Android SDK 命令行工具链完成 `aapt2` → `javac` → `d8` → `zipalign` → `apksigner` 全流程构建与签名。**未在真机或模拟器上实际运行**。
+- 鸿蒙：7 个核心 ArkTS 模块通过 TypeScript 严格模式类型检查，165 项行为测试通过（含广告拦截引擎与生成脚本的模拟 DOM 执行测试、常用网站、观看记录与投屏记录、视频名称修改逻辑）；**本机未安装 DevEco Studio 与鸿蒙 SDK，未执行 hvigor 编译，也未在真机 / 模拟器运行**。
+- 首页 `home.html` 通过 Node 模拟 DOM 验证了常用网站增删改 / 恢复默认（仅 VidHub）/ 非法地址拦截、观看记录打开 / 改名 / 删除 / 二次确认清空、投屏记录一键投屏 / 失败提示 / 改名 / 删除 / 二次确认清空，以及首页与安卓 / 鸿蒙桥消息和默认站点的一致性。
 - 详见 [`android/README.md`](android/README.md) 与 [`harmony/README.md`](harmony/README.md) 的“验证状态”与“已知限制”。
 
 ## 常见问题
@@ -190,10 +195,13 @@ git push origin v1.0.21
 - **DRM 加密网页不支持**；Blob/MSE、需要加密授权或使用短时效签名的媒体也可能无法识别、复制或投屏；
 - 移动 UA 下部分站点会返回移动版页面，可通过站点菜单切换桌面版。
 
-### 常用网站与投屏记录
+### 常用网站、观看记录与投屏记录
 
-- 常用网站与投屏记录保存在应用本地（安卓 `SharedPreferences`、鸿蒙 `Preferences`），卸载应用或清除应用数据后会被清空。
+- 常用网站、观看记录与投屏记录保存在应用本地（安卓 `SharedPreferences`、鸿蒙 `Preferences`），卸载应用或清除应用数据后会被清空。
+- 默认常用网站仅保留 **VidHub（<https://vidhub1.cc/>）**；如果本机保存的仍是旧版本默认的 6 个站点（B 站、腾讯、芒果、优酷、抖音、YouTube），升级后首次启动会自动替换为仅 VidHub。
 - 首页“常用网站”点 **编辑** 可修改：名称可留空（自动使用域名），网址支持省略 `https://`；只接受 `http://` 或 `https://` 地址，非法网址会提示并阻止保存；最多保存 30 个站点。
+- 观看记录在应用内播放视频（HTML5 视频触发 `playing` 事件）或投屏成功后写入，视频名称默认取页面标题（`document.title`），为空时回退为域名；同一页面只保留最新一条并置顶，最多 30 条。
+- 观看记录与投屏记录都可以点 **改名** 手动修改视频名称（最多 80 个字符，不允许为空）；手动改过的名称会保留，之后同一视频再次观看或投屏不会覆盖。
 - 投屏记录只在投屏成功后写入，同一媒体地址只保留最新一条并置顶，最多 30 条；记录中的媒体地址可能带有短时效签名（如 `token`、`expire`），过期后一键投屏会失败，此时重新在网页播放并投屏即可生成新记录。
 - 记录中的 Referer / Origin / User-Agent 等请求头会一并保存复用，Cookie 在投屏时用应用内当前登录态刷新；**不会**保存或上传到任何服务器。
 

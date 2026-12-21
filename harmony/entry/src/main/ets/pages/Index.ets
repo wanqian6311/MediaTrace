@@ -8,7 +8,7 @@ import { MediaCore } from '../core/MediaCore';
 import { AdBlocker } from '../core/AdBlocker';
 import { DashEntry, MediaItem, MediaStore } from '../core/MediaStore';
 import { Prefs } from '../core/Prefs';
-import { CastRecord, FavoriteSite, UserData } from '../core/UserData';
+import { CastRecord, FavoriteSite, UserData, WatchRecord } from '../core/UserData';
 
 class Bridge {
   private handler: (json: string) => void;
@@ -55,6 +55,8 @@ interface BridgeMessage {
   entries?: RawDashEntry[];
   id?: string;
   sites?: RawSite[];
+  title?: string;
+  titleEdited?: boolean;
 }
 
 interface HomeSiteJson {
@@ -64,6 +66,8 @@ interface HomeSiteJson {
 
 interface HomeHistoryJson {
   id: string;
+  title: string;
+  titleEdited: boolean;
   url: string;
   audioUrl: string;
   kind: string;
@@ -73,9 +77,22 @@ interface HomeHistoryJson {
   castAt: number;
 }
 
+interface HomeWatchJson {
+  id: string;
+  title: string;
+  titleEdited: boolean;
+  pageUrl: string;
+  url: string;
+  kind: string;
+  domain: string;
+  duration: number;
+  watchedAt: number;
+}
+
 interface HomeStateJson {
   sites: HomeSiteJson[];
   history: HomeHistoryJson[];
+  watch: HomeWatchJson[];
   device: string;
 }
 
@@ -136,6 +153,8 @@ struct Index {
   private userAgent: string = '';
   private favoriteSites: FavoriteSite[] = [];
   private castHistory: CastRecord[] = [];
+  private watchHistory: WatchRecord[] = [];
+  private currentPageTitle: string = '';
   private currentPageUrl: string = '';
   private castingDevice: DlnaDevice | null = null;
   private castingMediaUrl: string = '';
@@ -168,6 +187,7 @@ struct Index {
     this.connectedIds = this.prefs.getConnectedDeviceIds();
     this.favoriteSites = this.prefs.getSites();
     this.castHistory = this.prefs.getCastHistory();
+    this.watchHistory = this.prefs.getWatchHistory();
     this.store.setDetectionEnabled(this.detectEnabled);
     try {
       const bytes: Uint8Array = context.resourceManager.getRawFileContentSync('inject.js');
@@ -215,6 +235,7 @@ struct Index {
   private onMainFrameUrl(url: string): void {
     if (url.length === 0 || url === this.currentPageUrl) return;
     this.currentPageUrl = url;
+    this.currentPageTitle = '';
     this.currentUrl = url;
     if (url.startsWith('http://') || url.startsWith('https://')) this.urlInput = url;
     else if (this.isHomeUrl(url)) this.urlInput = '';
@@ -310,6 +331,51 @@ struct Index {
         this.castHistory = [];
         this.prefs.saveCastHistory(this.castHistory);
         this.pushHomeState();
+      } else if (type === 'RENAME_HISTORY') {
+        this.castHistory = UserData.renameCast(this.castHistory, msg.id !== undefined ? msg.id : '',
+          msg.title !== undefined ? msg.title : '');
+        this.prefs.saveCastHistory(this.castHistory);
+        this.pushHomeState();
+      } else if (type === 'PAGE_TITLE') {
+        const pageUrl: string = msg.pageUrl !== undefined ? msg.pageUrl : '';
+        const title: string = msg.title !== undefined ? msg.title : '';
+        if (this.isHttpUrl(pageUrl) && (this.currentPageUrl.length === 0 || pageUrl === this.currentPageUrl)) {
+          this.currentPageTitle = title;
+        }
+      } else if (type === 'VIDEO_PLAYING') {
+        let pageUrl: string = msg.pageUrl !== undefined ? msg.pageUrl : '';
+        if (!this.isHttpUrl(pageUrl)) pageUrl = this.isHttpUrl(this.currentPageUrl) ? this.currentPageUrl : '';
+        let title: string = msg.title !== undefined ? msg.title : '';
+        if (title.length === 0) title = this.currentPageTitle;
+        const mediaUrl: string = msg.url !== undefined ? msg.url : '';
+        let kind: string = '';
+        if (mediaUrl.length > 0) {
+          const detected: string | null = MediaCore.classifyUrl(mediaUrl, '');
+          if (detected !== null) kind = detected;
+        }
+        this.rememberWatch(pageUrl, title, mediaUrl, kind, msg.duration !== undefined ? msg.duration : 0);
+      } else if (type === 'OPEN_WATCH') {
+        const record: WatchRecord | null = UserData.findWatch(this.watchHistory, msg.id !== undefined ? msg.id : '');
+        if (record !== null && this.isHttpUrl(record.pageUrl)) {
+          try {
+            this.webController.loadUrl(record.pageUrl);
+          } catch (e) {
+            this.showToast('无法打开该页面');
+          }
+        }
+      } else if (type === 'RENAME_WATCH') {
+        this.watchHistory = UserData.renameWatch(this.watchHistory, msg.id !== undefined ? msg.id : '',
+          msg.title !== undefined ? msg.title : '');
+        this.prefs.saveWatchHistory(this.watchHistory);
+        this.pushHomeState();
+      } else if (type === 'DELETE_WATCH') {
+        this.watchHistory = UserData.removeWatch(this.watchHistory, msg.id !== undefined ? msg.id : '');
+        this.prefs.saveWatchHistory(this.watchHistory);
+        this.pushHomeState();
+      } else if (type === 'CLEAR_WATCH') {
+        this.watchHistory = [];
+        this.prefs.saveWatchHistory(this.watchHistory);
+        this.pushHomeState();
       }
     } catch (e) {
       // 忽略格式异常的消息
@@ -324,6 +390,10 @@ struct Index {
     return url.startsWith('resource://rawfile') || url.endsWith('/home.html');
   }
 
+  private isHttpUrl(url: string): boolean {
+    return url.startsWith('http://') || url.startsWith('https://');
+  }
+
   private pushHomeState(): void {
     if (!this.isHomeUrl(this.currentUrl)) return;
     try {
@@ -335,6 +405,8 @@ struct Index {
       for (const record of this.castHistory) {
         historyJson.push({
           id: record.id,
+          title: record.title,
+          titleEdited: record.titleEdited,
           url: record.url,
           audioUrl: record.audioUrl,
           kind: record.kind,
@@ -344,6 +416,20 @@ struct Index {
           castAt: record.castAt
         });
       }
+      const watchJson: HomeWatchJson[] = [];
+      for (const record of this.watchHistory) {
+        watchJson.push({
+          id: record.id,
+          title: record.title,
+          titleEdited: record.titleEdited,
+          pageUrl: record.pageUrl,
+          url: record.url,
+          kind: record.kind,
+          domain: record.domain,
+          duration: record.duration !== null ? record.duration : 0,
+          watchedAt: record.watchedAt
+        });
+      }
       let deviceName: string = '';
       if (this.castingActive && this.castingDevice !== null) {
         deviceName = this.castingDevice.name;
@@ -351,7 +437,7 @@ struct Index {
         const selected: DlnaDevice | null = this.findDevice(this.selectedDeviceId);
         if (selected !== null) deviceName = selected.name;
       }
-      const state: HomeStateJson = { sites: sitesJson, history: historyJson, device: deviceName };
+      const state: HomeStateJson = { sites: sitesJson, history: historyJson, watch: watchJson, device: deviceName };
       const json: string = JSON.stringify(state);
       this.webController.runJavaScript('window.MT && window.MT.setState(' + json + ');').catch(() => {
         // 首页尚未就绪时忽略
@@ -583,6 +669,7 @@ struct Index {
 
   private performCast(item: MediaItem, device: DlnaDevice): void {
     const playback: MediaItem = this.store.pairedPlaybackItem(item);
+    playback.title = this.currentPageTitle;
     const headers: Map<string, string> = this.buildPlaybackHeaders(playback);
     this.showToast('正在连接 ' + device.name + ' …');
     const run = async (): Promise<void> => {
@@ -612,14 +699,49 @@ struct Index {
     this.autoCastSessionPage = this.currentPageUrl;
     this.autoCastSessionMedia = playback.url;
     this.rememberCast(device, playback);
+    this.rememberWatchForPlayback(playback);
     this.showToast('已发送到设备：' + device.name);
     this.startCastingSession(device, playback);
+  }
+
+  /** 记录一次观看（页面地址 + 视频名称）：同一页面只保留最新一条并置顶，手动改过的名称不会被覆盖。 */
+  private rememberWatch(pageUrl: string, title: string, url: string, kind: string, duration: number): void {
+    try {
+      if (!this.isHttpUrl(pageUrl)) return;
+      const record = new WatchRecord();
+      record.pageUrl = pageUrl;
+      record.title = title;
+      record.url = url;
+      record.kind = kind;
+      record.domain = UserData.hostOf(pageUrl);
+      record.duration = duration > 0 ? duration : null;
+      record.watchedAt = Date.now();
+      this.watchHistory = UserData.recordWatch(this.watchHistory, record);
+      this.prefs.saveWatchHistory(this.watchHistory);
+      this.pushHomeState();
+    } catch (e) {
+      // 记录失败不影响观看
+    }
+  }
+
+  private rememberWatchForPlayback(playback: MediaItem): void {
+    const pageUrl: string = this.isHttpUrl(this.currentPageUrl) ? this.currentPageUrl : playback.pageUrl;
+    const title: string = playback.title.length > 0 ? playback.title : this.currentPageTitle;
+    let kind: string = playback.kind;
+    if (kind.length === 0 && playback.url.length > 0) {
+      const detected: string | null = MediaCore.classifyUrl(playback.url, '');
+      if (detected !== null) kind = detected;
+    }
+    const duration: number = playback.duration !== null ? playback.duration : 0;
+    this.rememberWatch(pageUrl, title, playback.url, kind, duration);
   }
 
   /** 投屏成功后写入首页“投屏记录”（同一媒体地址只保留最新一条并置顶）。 */
   private rememberCast(device: DlnaDevice, playback: MediaItem): void {
     try {
       const record = new CastRecord();
+      record.title = playback.title.length > 0 ? playback.title : this.currentPageTitle;
+      record.titleEdited = false;
       record.url = playback.url;
       record.audioUrl = playback.audioUrl;
       record.kind = playback.kind;
@@ -660,6 +782,7 @@ struct Index {
         await DlnaClient.cast(device, record.url, record.audioUrl, record.kind, record.domain, headers);
         this.autoCastInFlight = false;
         const playback = new MediaItem();
+        playback.title = record.title;
         playback.url = record.url;
         playback.audioUrl = record.audioUrl;
         playback.kind = record.kind;

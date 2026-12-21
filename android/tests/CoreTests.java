@@ -8,6 +8,7 @@ import com.mediatrace.mobile.MediaItem;
 import com.mediatrace.mobile.MediaProbe;
 import com.mediatrace.mobile.MediaStore;
 import com.mediatrace.mobile.UserData;
+import com.mediatrace.mobile.WatchRecord;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -455,15 +456,19 @@ public class CoreTests {
     // ---- 常用网站与投屏记录（UserData） ----
     private static void testUserData() throws Exception {
         List<FavoriteSite> defaults = UserData.defaultSites();
-        check("sites default count", defaults.size() == 6);
-        check("sites default first", "哔哩哔哩".equals(defaults.get(0).name) && "https://www.bilibili.com/".equals(defaults.get(0).url));
-        check("sites default last", "YouTube".equals(defaults.get(5).name) && "https://m.youtube.com/".equals(defaults.get(5).url));
+        check("sites default count", defaults.size() == 1);
+        check("sites default first", "VidHub".equals(defaults.get(0).name) && "https://vidhub1.cc/".equals(defaults.get(0).url));
         String home = readFile("app/src/main/assets/home.html");
         boolean homeHasAll = true;
         for (FavoriteSite site : defaults) {
             if (!home.contains("'" + site.url + "'") || !home.contains("'" + site.name + "'")) homeHasAll = false;
         }
         check("sites default matches home.html", homeHasAll);
+        check("sites legacy default old list", UserData.isLegacyDefaultSites(oldDefaultSites()));
+        List<FavoriteSite> customSites = new ArrayList<>(oldDefaultSites());
+        customSites.add(new FavoriteSite("VidHub", "https://vidhub1.cc/"));
+        check("sites legacy default custom list not legacy", !UserData.isLegacyDefaultSites(customSites));
+        check("sites legacy default new default not legacy", !UserData.isLegacyDefaultSites(defaults));
 
         check("site url add https", "https://bilibili.com".equals(UserData.normalizeSiteUrl("bilibili.com")));
         check("site url trim", "https://v.qq.com/".equals(UserData.normalizeSiteUrl("  https://v.qq.com/  ")));
@@ -561,5 +566,107 @@ public class CoreTests {
         dup.add(d2);
         List<CastRecord> deduped = UserData.normalizeHistory(dup);
         check("history normalize dedupe", deduped.size() == 1 && "A".equals(deduped.get(0).deviceName));
+
+        // ---- 视频名称（投屏记录） ----
+        CastRecord titled = new CastRecord();
+        titled.url = "https://cdn.test/title.m3u8";
+        titled.kind = "m3u8";
+        titled.title = "  短剧 第 1 集  ";
+        List<CastRecord> titledHistory = UserData.recordCast(new ArrayList<>(), titled);
+        check("history title trimmed", "短剧 第 1 集".equals(titledHistory.get(0).title) && !titledHistory.get(0).titleEdited);
+        CastRecord untitled = new CastRecord();
+        untitled.url = "https://cdn.test/no-title.mp4";
+        untitled.kind = "mp4";
+        List<CastRecord> untitledHistory = UserData.recordCast(new ArrayList<>(), untitled);
+        check("history title fallback domain", "cdn.test".equals(untitledHistory.get(0).title));
+        String longTitle = "";
+        for (int i = 0; i < 100; i++) longTitle += "剧";
+        check("history title capped", UserData.normalizeTitle(longTitle, "").length() == 80);
+        check("history title blank fallback", "未命名视频".equals(UserData.normalizeTitle("   ", "")));
+        List<CastRecord> renamedCast = UserData.renameCast(titledHistory, titledHistory.get(0).id, "  我的剧名  ");
+        check("history rename sets title", "我的剧名".equals(renamedCast.get(0).title) && renamedCast.get(0).titleEdited);
+        check("history rename keeps others", UserData.renameCast(titledHistory, "missing", "X").get(0).title.equals("短剧 第 1 集"));
+        check("history rename empty falls back", "短剧 第 1 集".equals(UserData.renameCast(titledHistory, titledHistory.get(0).id, "   ").get(0).title));
+        CastRecord recast = new CastRecord();
+        recast.url = titled.url;
+        recast.kind = "m3u8";
+        recast.title = "自动标题";
+        List<CastRecord> afterRecast = UserData.recordCast(renamedCast, recast);
+        check("history recast keeps edited title", "我的剧名".equals(afterRecast.get(0).title) && afterRecast.get(0).titleEdited);
+        List<CastRecord> afterAutoRecast = UserData.recordCast(titledHistory, recast);
+        check("history recast updates auto title", "自动标题".equals(afterAutoRecast.get(0).title) && !afterAutoRecast.get(0).titleEdited);
+
+        // ---- 观看记录（WatchRecord） ----
+        WatchRecord watch1 = new WatchRecord();
+        watch1.pageUrl = "https://vidhub1.cc/v/1";
+        watch1.title = "短剧 第 1 集";
+        watch1.url = "https://cdn.test/1.m3u8";
+        watch1.kind = "m3u8";
+        watch1.duration = 125.0;
+        watch1.watchedAt = 5000L;
+        List<WatchRecord> watchHistory = UserData.recordWatch(new ArrayList<>(), watch1);
+        check("watch record added", watchHistory.size() == 1);
+        check("watch record id from page url", watchHistory.get(0).id.equals(UserData.recordId(watch1.pageUrl)));
+        check("watch record domain fallback", "vidhub1.cc".equals(watchHistory.get(0).domain));
+        check("watch record title kept", "短剧 第 1 集".equals(watchHistory.get(0).title));
+        WatchRecord watch2 = new WatchRecord();
+        watch2.pageUrl = "https://vidhub1.cc/v/2";
+        watch2.title = "短剧 第 2 集";
+        watch2.watchedAt = 6000L;
+        watchHistory = UserData.recordWatch(watchHistory, watch2);
+        check("watch newest first", watchHistory.size() == 2 && "https://vidhub1.cc/v/2".equals(watchHistory.get(0).pageUrl));
+        WatchRecord watchAgain = new WatchRecord();
+        watchAgain.pageUrl = watch1.pageUrl;
+        watchAgain.title = "短剧 第 1 集（新标题）";
+        watchAgain.watchedAt = 7000L;
+        watchHistory = UserData.recordWatch(watchHistory, watchAgain);
+        check("watch dedupe moves to front", watchHistory.size() == 2 && watchHistory.get(0).pageUrl.equals(watch1.pageUrl)
+                && watchHistory.get(0).watchedAt == 7000L && "短剧 第 1 集（新标题）".equals(watchHistory.get(0).title));
+        List<WatchRecord> renamedWatch = UserData.renameWatch(watchHistory, watchHistory.get(0).id, "  我改的名字 ");
+        check("watch rename sets title", "我改的名字".equals(renamedWatch.get(0).title) && renamedWatch.get(0).titleEdited);
+        WatchRecord watchRecast = new WatchRecord();
+        watchRecast.pageUrl = watch1.pageUrl;
+        watchRecast.title = "自动标题";
+        watchRecast.watchedAt = 8000L;
+        List<WatchRecord> afterWatchRecast = UserData.recordWatch(renamedWatch, watchRecast);
+        check("watch recast keeps edited title", "我改的名字".equals(afterWatchRecast.get(0).title) && afterWatchRecast.get(0).titleEdited
+                && afterWatchRecast.get(0).watchedAt == 8000L);
+        WatchRecord untitledWatch = new WatchRecord();
+        untitledWatch.pageUrl = watch1.pageUrl;
+        check("watch title fallback domain", "vidhub1.cc".equals(UserData.recordWatch(new ArrayList<>(), untitledWatch).get(0).title));
+        check("watch empty ignored", UserData.recordWatch(watchHistory, new WatchRecord()).size() == 2);
+        check("watch find", UserData.findWatch(watchHistory, UserData.recordId(watch1.pageUrl)) != null
+                && UserData.findWatch(watchHistory, "missing") == null);
+        List<WatchRecord> removedWatch = UserData.removeWatch(watchHistory, UserData.recordId(watch1.pageUrl));
+        check("watch remove", removedWatch.size() == 1 && "https://vidhub1.cc/v/2".equals(removedWatch.get(0).pageUrl));
+        List<WatchRecord> manyWatch = new ArrayList<>();
+        for (int i = 0; i < 35; i++) {
+            WatchRecord record = new WatchRecord();
+            record.pageUrl = "https://vidhub1.cc/v/" + i;
+            record.title = "剧 " + i;
+            manyWatch.add(record);
+        }
+        List<WatchRecord> cappedWatch = UserData.normalizeWatchHistory(manyWatch);
+        check("watch cap 30", cappedWatch.size() == 30 && "https://vidhub1.cc/v/0".equals(cappedWatch.get(0).pageUrl));
+        check("watch normalize skips empty", UserData.normalizeWatchHistory(Collections.singletonList(new WatchRecord())).isEmpty());
+        WatchRecord dupWatchA = new WatchRecord();
+        dupWatchA.pageUrl = watch1.pageUrl;
+        dupWatchA.title = "A";
+        WatchRecord dupWatchB = new WatchRecord();
+        dupWatchB.pageUrl = watch1.pageUrl;
+        dupWatchB.title = "B";
+        List<WatchRecord> dedupedWatch = UserData.normalizeWatchHistory(java.util.Arrays.asList(dupWatchA, dupWatchB));
+        check("watch normalize dedupe", dedupedWatch.size() == 1 && "A".equals(dedupedWatch.get(0).title));
+    }
+
+    private static List<FavoriteSite> oldDefaultSites() {
+        List<FavoriteSite> sites = new ArrayList<>();
+        sites.add(new FavoriteSite("哔哩哔哩", "https://www.bilibili.com/"));
+        sites.add(new FavoriteSite("腾讯视频", "https://v.qq.com/"));
+        sites.add(new FavoriteSite("芒果 TV", "https://www.mgtv.com/"));
+        sites.add(new FavoriteSite("优酷", "https://www.youku.com/"));
+        sites.add(new FavoriteSite("抖音", "https://www.douyin.com/"));
+        sites.add(new FavoriteSite("YouTube", "https://m.youtube.com/"));
+        return sites;
     }
 }

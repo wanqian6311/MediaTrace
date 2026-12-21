@@ -115,6 +115,33 @@
     } catch (e) {}
   }
 
+  // ---- 页面标题与播放事件（用于“观看记录”的视频名称） ----
+  var lastReportedTitle = "";
+  function reportTitle() {
+    try {
+      var title = document.title || "";
+      if (!title || title === lastReportedTitle) return;
+      lastReportedTitle = title;
+      post({ type: "PAGE_TITLE", title: title, pageUrl: location.href });
+    } catch (e) {}
+  }
+
+  function reportPlayback(event) {
+    var video = event.target;
+    if (!video || video.tagName !== "VIDEO") return;
+    var title = "";
+    try { title = document.title || ""; } catch (e) {}
+    var duration = 0;
+    try { if (isFinite(video.duration) && video.duration > 0) duration = video.duration; } catch (e) {}
+    post({
+      type: "VIDEO_PLAYING",
+      pageUrl: location.href,
+      title: title,
+      url: video.currentSrc || video.src || "",
+      duration: duration
+    });
+  }
+
   try {
     new MutationObserver(function (mutations) {
       mutations.forEach(function (mutation) {
@@ -132,11 +159,28 @@
   } catch (e) {}
 
   ["loadedmetadata", "play", "playing"].forEach(function (name) {
-    try { document.addEventListener(name, reportPlayingVideo, true); } catch (e) {}
+    try {
+      document.addEventListener(name, function (event) {
+        reportPlayingVideo(event);
+        if (name === "playing") reportPlayback(event);
+      }, true);
+    } catch (e) {}
   });
   try {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { scan(document); }, { once: true });
-    else scan(document);
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", function () { reportTitle(); scan(document); }, { once: true });
+    } else {
+      reportTitle();
+      scan(document);
+    }
+    addEventListener("load", reportTitle);
+    if (typeof document.querySelector === "function") {
+      var titleNode = document.querySelector("title");
+      if (titleNode && typeof MutationObserver === "function") {
+        new MutationObserver(reportTitle).observe(titleNode, { childList: true, characterData: true, subtree: true });
+      }
+    }
+    setInterval(reportTitle, 1500);
   } catch (e) {}
 
   // ---- 单页应用路由变化（对应 traffic-main.js 的 History 钩子） ----
@@ -156,6 +200,8 @@
       seen = {};
       lastBilibiliDashSignature = "";
       post({ type: "PAGE_NAVIGATED", url: currentPageUrl, changedAt: changedAt });
+      lastReportedTitle = "";
+      reportTitle();
       scan(document);
     }, 1500);
   }

@@ -115,6 +115,8 @@ public class MainActivity extends Activity {
     private Prefs prefs;
     private List<FavoriteSite> favoriteSites = new ArrayList<>();
     private List<CastRecord> castHistory = new ArrayList<>();
+    private List<WatchRecord> watchHistory = new ArrayList<>();
+    private String currentPageTitle = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExecutorService ioPool;
 
@@ -159,6 +161,7 @@ public class MainActivity extends Activity {
         if (findDevice(selectedDeviceId) == null) selectedDeviceId = null;
         favoriteSites = prefs.getSites();
         castHistory = prefs.getCastHistory();
+        watchHistory = prefs.getWatchHistory();
 
         store = new MediaStore(new MediaStore.Scheduler() {
             @Override public void postDelayed(Runnable runnable, long delayMs) {
@@ -586,14 +589,52 @@ public class MainActivity extends Activity {
                 castHistory = new ArrayList<>();
                 prefs.saveCastHistory(castHistory);
                 pushHomeState();
+            } else if ("RENAME_HISTORY".equals(type)) {
+                castHistory = UserData.renameCast(castHistory, msg.optString("id", ""), msg.optString("title", ""));
+                prefs.saveCastHistory(castHistory);
+                pushHomeState();
+            } else if ("PAGE_TITLE".equals(type)) {
+                String pageUrl = msg.optString("pageUrl", "");
+                String title = msg.optString("title", "");
+                if (isHttpUrl(pageUrl) && (currentPageUrl.isEmpty() || pageUrl.equals(currentPageUrl))) {
+                    currentPageTitle = title;
+                }
+            } else if ("VIDEO_PLAYING".equals(type)) {
+                String pageUrl = msg.optString("pageUrl", "");
+                if (!isHttpUrl(pageUrl)) pageUrl = isHttpUrl(currentPageUrl) ? currentPageUrl : "";
+                String title = msg.optString("title", "");
+                if (title.isEmpty()) title = currentPageTitle;
+                String mediaUrl = msg.optString("url", "");
+                String kind = mediaUrl.isEmpty() ? "" : (MediaCore.classifyUrl(mediaUrl, "") == null ? "" : MediaCore.classifyUrl(mediaUrl, ""));
+                rememberWatch(pageUrl, title, mediaUrl, kind, msg.optDouble("duration", 0));
+            } else if ("OPEN_WATCH".equals(type)) {
+                WatchRecord record = UserData.findWatch(watchHistory, msg.optString("id", ""));
+                if (record != null && isHttpUrl(record.pageUrl)) webView.loadUrl(record.pageUrl);
+            } else if ("RENAME_WATCH".equals(type)) {
+                watchHistory = UserData.renameWatch(watchHistory, msg.optString("id", ""), msg.optString("title", ""));
+                prefs.saveWatchHistory(watchHistory);
+                pushHomeState();
+            } else if ("DELETE_WATCH".equals(type)) {
+                watchHistory = UserData.removeWatch(watchHistory, msg.optString("id", ""));
+                prefs.saveWatchHistory(watchHistory);
+                pushHomeState();
+            } else if ("CLEAR_WATCH".equals(type)) {
+                watchHistory = new ArrayList<>();
+                prefs.saveWatchHistory(watchHistory);
+                pushHomeState();
             }
         } catch (Exception ignored) { /* 忽略格式异常的消息 */ }
+    }
+
+    private static boolean isHttpUrl(String url) {
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
     private void onMainFrameUrl(String url) {
         if (url == null || url.isEmpty()) return;
         if (url.equals(currentPageUrl)) return;
         currentPageUrl = url;
+        currentPageTitle = "";
         store.setPage(url);
         if (!urlBarFocused) urlInput.setText(isHomeUrl(url) ? "" : url);
         updateNavUi();
@@ -623,6 +664,8 @@ public class MainActivity extends Activity {
             for (CastRecord record : castHistory) {
                 JSONObject o = new JSONObject();
                 o.put("id", record.id);
+                o.put("title", record.title == null ? "" : record.title);
+                o.put("titleEdited", record.titleEdited);
                 o.put("url", record.url);
                 o.put("audioUrl", record.audioUrl == null ? "" : record.audioUrl);
                 o.put("kind", record.kind == null ? "" : record.kind);
@@ -632,8 +675,23 @@ public class MainActivity extends Activity {
                 o.put("castAt", record.castAt);
                 historyJson.put(o);
             }
+            JSONArray watchJson = new JSONArray();
+            for (WatchRecord record : watchHistory) {
+                JSONObject o = new JSONObject();
+                o.put("id", record.id);
+                o.put("title", record.title == null ? "" : record.title);
+                o.put("titleEdited", record.titleEdited);
+                o.put("pageUrl", record.pageUrl == null ? "" : record.pageUrl);
+                o.put("url", record.url == null ? "" : record.url);
+                o.put("kind", record.kind == null ? "" : record.kind);
+                o.put("domain", record.domain == null ? "" : record.domain);
+                o.put("duration", record.duration == null ? JSONObject.NULL : record.duration);
+                o.put("watchedAt", record.watchedAt);
+                watchJson.put(o);
+            }
             state.put("sites", sitesJson);
             state.put("history", historyJson);
+            state.put("watch", watchJson);
             DlnaDevice active = castingActive ? castingDevice : findDevice(selectedDeviceId);
             state.put("device", active == null || active.name == null ? "" : active.name);
             String json = state.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
@@ -763,6 +821,14 @@ public class MainActivity extends Activity {
     }
 
     private class MtChromeClient extends WebChromeClient {
+        @Override
+        public void onReceivedTitle(WebView view, String title) {
+            super.onReceivedTitle(view, title);
+            if (isHttpUrl(currentPageUrl) && title != null && !title.trim().isEmpty()) {
+                currentPageTitle = title.trim();
+            }
+        }
+
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
             progressBar.setProgress(newProgress);
@@ -1038,6 +1104,7 @@ public class MainActivity extends Activity {
     private void performCast(final MediaItem item, final DlnaDevice device, final TextView button) {
         final MediaItem playback = store.pairedPlaybackItem(item);
         if (playback == null) return;
+        playback.title = currentPageTitle;
         final Map<String, String> headers = buildPlaybackHeaders(playback);
         if (button != null) {
             button.setEnabled(false);
@@ -1086,15 +1153,49 @@ public class MainActivity extends Activity {
         autoCastSessionPage = currentPageUrl;
         autoCastSessionMedia = playback.url;
         rememberCast(device, playback);
+        rememberWatchForPlayback(playback);
         refreshDeviceUi();
         toast("已发送到设备", "DLNA 播放指令已发送 · " + device.name, false);
         startCastingSession(device, playback);
+    }
+
+    /** 记录一次观看（页面地址 + 视频名称）：同一页面只保留最新一条并置顶，手动改过的名称不会被覆盖。 */
+    private void rememberWatch(String pageUrl, String title, String url, String kind, Double duration) {
+        try {
+            if (!isHttpUrl(pageUrl)) return;
+            WatchRecord record = new WatchRecord();
+            record.pageUrl = pageUrl;
+            record.title = title == null ? "" : title;
+            record.url = url == null ? "" : url;
+            record.kind = kind == null ? "" : kind;
+            record.domain = UserData.hostOf(pageUrl);
+            record.duration = duration != null && duration > 0 ? duration : null;
+            record.watchedAt = System.currentTimeMillis();
+            watchHistory = UserData.recordWatch(watchHistory, record);
+            prefs.saveWatchHistory(watchHistory);
+            pushHomeState();
+        } catch (Exception ignored) { /* 记录失败不影响观看 */ }
+    }
+
+    private void rememberWatchForPlayback(MediaItem playback) {
+        if (playback == null) return;
+        String pageUrl = isHttpUrl(currentPageUrl) ? currentPageUrl
+                : (playback.pageUrl == null ? "" : playback.pageUrl);
+        String title = playback.title != null && !playback.title.trim().isEmpty() ? playback.title : currentPageTitle;
+        String kind = playback.kind == null ? "" : playback.kind;
+        if (kind.isEmpty() && playback.url != null) {
+            String detected = MediaCore.classifyUrl(playback.url, "");
+            if (detected != null) kind = detected;
+        }
+        rememberWatch(pageUrl, title, playback.url, kind, playback.duration);
     }
 
     /** 投屏成功后写入首页“投屏记录”（同一媒体地址只保留最新一条并置顶）。 */
     private void rememberCast(DlnaDevice device, MediaItem playback) {
         try {
             CastRecord record = new CastRecord();
+            record.title = playback.title != null && !playback.title.trim().isEmpty() ? playback.title : currentPageTitle;
+            record.titleEdited = false;
             record.url = playback.url == null ? "" : playback.url;
             record.audioUrl = playback.audioUrl == null ? "" : playback.audioUrl;
             record.kind = playback.kind == null ? "" : playback.kind;
@@ -1149,6 +1250,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         MediaItem playback = new MediaItem();
+                        playback.title = record.title == null ? "" : record.title;
                         playback.url = record.url;
                         playback.audioUrl = record.audioUrl;
                         playback.kind = record.kind;

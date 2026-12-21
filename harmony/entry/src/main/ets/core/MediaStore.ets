@@ -4,6 +4,7 @@ import { MediaCore } from './MediaCore';
 /** 一条被发现的媒体资源（对应 MediaTrace 扩展 store 中的 item）。 */
 export class MediaItem {
   id: string = '';
+  title: string = '';
   url: string = '';
   kind: string = '';
   source: string = '';

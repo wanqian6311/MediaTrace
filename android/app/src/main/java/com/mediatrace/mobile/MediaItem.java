@@ -9,6 +9,7 @@ import java.util.Map;
 /** 一条被发现的媒体资源（对应 MediaTrace 扩展 store 中的 item）。 */
 public class MediaItem {
     public String id = "";
+    public String title = "";         // 视频名称（页面标题）
     public String url = "";
     public String kind = "";          // m3u8 / mp4 / flv / m4s / stream / youtube
     public String source = "";

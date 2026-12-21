@@ -125,7 +125,14 @@ public class Prefs {
                 if (o == null) continue;
                 sites.add(new FavoriteSite(o.optString("name", ""), o.optString("url", "")));
             }
-            return UserData.normalizeSites(sites);
+            List<FavoriteSite> normalized = UserData.normalizeSites(sites);
+            // 旧版本保存的默认 6 个站点：升级后自动替换为新的默认站点（仅 VidHub）
+            if (UserData.isLegacyDefaultSites(normalized)) {
+                List<FavoriteSite> migrated = UserData.defaultSites();
+                saveSites(migrated);
+                return migrated;
+            }
+            return normalized;
         } catch (Exception e) {
             return UserData.defaultSites();
         }
@@ -154,6 +161,8 @@ public class Prefs {
                 JSONObject o = array.optJSONObject(i);
                 if (o == null) continue;
                 CastRecord record = new CastRecord();
+                record.title = o.optString("title", "");
+                record.titleEdited = o.optBoolean("titleEdited", false);
                 record.url = o.optString("url", "");
                 record.audioUrl = o.optString("audioUrl", "");
                 record.kind = o.optString("kind", "");
@@ -184,6 +193,8 @@ public class Prefs {
         for (CastRecord record : UserData.normalizeHistory(records)) {
             try {
                 JSONObject o = new JSONObject();
+                o.put("title", record.title);
+                o.put("titleEdited", record.titleEdited);
                 o.put("url", record.url);
                 o.put("audioUrl", record.audioUrl);
                 o.put("kind", record.kind);
@@ -203,5 +214,50 @@ public class Prefs {
             } catch (Exception ignored) { /* JSON 异常不会发生 */ }
         }
         sp.edit().putString("castHistory", array.toString()).apply();
+    }
+
+    public List<WatchRecord> getWatchHistory() {
+        String raw = sp.getString("watchHistory", null);
+        List<WatchRecord> records = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return records;
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                WatchRecord record = new WatchRecord();
+                record.title = o.optString("title", "");
+                record.titleEdited = o.optBoolean("titleEdited", false);
+                record.pageUrl = o.optString("pageUrl", "");
+                record.url = o.optString("url", "");
+                record.kind = o.optString("kind", "");
+                record.domain = o.optString("domain", "");
+                record.duration = o.has("duration") && !o.isNull("duration") ? o.optDouble("duration", 0) : null;
+                record.watchedAt = o.optLong("watchedAt", 0);
+                records.add(record);
+            }
+            return UserData.normalizeWatchHistory(records);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public void saveWatchHistory(List<WatchRecord> records) {
+        JSONArray array = new JSONArray();
+        for (WatchRecord record : UserData.normalizeWatchHistory(records)) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("title", record.title);
+                o.put("titleEdited", record.titleEdited);
+                o.put("pageUrl", record.pageUrl);
+                o.put("url", record.url);
+                o.put("kind", record.kind);
+                o.put("domain", record.domain);
+                o.put("duration", record.duration == null ? JSONObject.NULL : record.duration);
+                o.put("watchedAt", record.watchedAt);
+                array.put(o);
+            } catch (Exception ignored) { /* JSON 异常不会发生 */ }
+        }
+        sp.edit().putString("watchHistory", array.toString()).apply();
     }
 }

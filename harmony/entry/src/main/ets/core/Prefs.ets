@@ -1,7 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { DlnaDevice } from './DlnaCore';
-import { CastRecord, FavoriteSite, UserData } from './UserData';
+import { CastRecord, FavoriteSite, UserData, WatchRecord } from './UserData';
 
 interface DeviceJson {
   id: string;
@@ -23,6 +23,8 @@ interface HeaderJson {
 }
 
 interface CastRecordJson {
+  title?: string;
+  titleEdited?: boolean;
   url?: string;
   audioUrl?: string;
   kind?: string;
@@ -32,6 +34,17 @@ interface CastRecordJson {
   deviceName?: string;
   castAt?: number;
   headers?: HeaderJson[];
+}
+
+interface WatchRecordJson {
+  title?: string;
+  titleEdited?: boolean;
+  pageUrl?: string;
+  url?: string;
+  kind?: string;
+  domain?: string;
+  duration?: number | null;
+  watchedAt?: number;
 }
 
 /** 设置与设备列表的本地持久化（对应扩展 storage.local 中的 dlna* 设置）。 */
@@ -189,7 +202,14 @@ export class Prefs {
       for (const item of list) {
         sites.push(new FavoriteSite(item.name !== undefined ? item.name : '', item.url !== undefined ? item.url : ''));
       }
-      return UserData.normalizeSites(sites);
+      const normalized: FavoriteSite[] = UserData.normalizeSites(sites);
+      // 旧版本保存的默认 6 个站点：升级后自动替换为新的默认站点（仅 VidHub）
+      if (UserData.isLegacyDefaultSites(normalized)) {
+        const migrated: FavoriteSite[] = UserData.defaultSites();
+        this.saveSites(migrated);
+        return migrated;
+      }
+      return normalized;
     } catch (e) {
       return UserData.defaultSites();
     }
@@ -211,6 +231,8 @@ export class Prefs {
       const records: CastRecord[] = [];
       for (const item of list) {
         const record = new CastRecord();
+        record.title = item.title !== undefined ? item.title : '';
+        record.titleEdited = item.titleEdited !== undefined ? item.titleEdited : false;
         record.url = item.url !== undefined ? item.url : '';
         record.audioUrl = item.audioUrl !== undefined ? item.audioUrl : '';
         record.kind = item.kind !== undefined ? item.kind : '';
@@ -242,6 +264,8 @@ export class Prefs {
         headers.push({ key: key, value: value });
       });
       list.push({
+        title: record.title,
+        titleEdited: record.titleEdited,
         url: record.url,
         audioUrl: record.audioUrl,
         kind: record.kind,
@@ -254,5 +278,46 @@ export class Prefs {
       });
     }
     this.put('castHistory', JSON.stringify(list));
+  }
+
+  getWatchHistory(): WatchRecord[] {
+    const raw: string = this.getString('watchHistory', '');
+    if (raw.length === 0) return [];
+    try {
+      const list = JSON.parse(raw) as WatchRecordJson[];
+      const records: WatchRecord[] = [];
+      for (const item of list) {
+        const record = new WatchRecord();
+        record.title = item.title !== undefined ? item.title : '';
+        record.titleEdited = item.titleEdited !== undefined ? item.titleEdited : false;
+        record.pageUrl = item.pageUrl !== undefined ? item.pageUrl : '';
+        record.url = item.url !== undefined ? item.url : '';
+        record.kind = item.kind !== undefined ? item.kind : '';
+        record.domain = item.domain !== undefined ? item.domain : '';
+        record.duration = item.duration !== undefined && item.duration !== null ? item.duration : null;
+        record.watchedAt = item.watchedAt !== undefined ? item.watchedAt : 0;
+        records.push(record);
+      }
+      return UserData.normalizeWatchHistory(records);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  saveWatchHistory(records: WatchRecord[]): void {
+    const list: WatchRecordJson[] = [];
+    for (const record of UserData.normalizeWatchHistory(records)) {
+      list.push({
+        title: record.title,
+        titleEdited: record.titleEdited,
+        pageUrl: record.pageUrl,
+        url: record.url,
+        kind: record.kind,
+        domain: record.domain,
+        duration: record.duration,
+        watchedAt: record.watchedAt
+      });
+    }
+    this.put('watchHistory', JSON.stringify(list));
   }
 }

@@ -9,22 +9,44 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 常用网站与投屏记录的默认值、规范化、去重与数量限制（纯 Java）。
+ * 常用网站、观看记录与投屏记录的默认值、规范化、去重与数量限制（纯 Java）。
  * 与鸿蒙端 UserData.ets 的行为保持一致；持久化由各端 Prefs 负责。
  */
 public class UserData {
     public static final int MAX_SITES = 30;
     public static final int MAX_HISTORY = 30;
+    public static final int MAX_WATCH = 30;
+    public static final int MAX_TITLE = 80;
+
+    /** 旧版本默认的 6 个站点地址；升级时若本机仍保存着这份默认列表，则替换为新的默认站点。 */
+    public static final String[] LEGACY_DEFAULT_SITE_URLS = {
+            "https://www.bilibili.com/",
+            "https://v.qq.com/",
+            "https://www.mgtv.com/",
+            "https://www.youku.com/",
+            "https://www.douyin.com/",
+            "https://m.youtube.com/"
+    };
 
     public static List<FavoriteSite> defaultSites() {
         List<FavoriteSite> sites = new ArrayList<>();
-        sites.add(new FavoriteSite("哔哩哔哩", "https://www.bilibili.com/"));
-        sites.add(new FavoriteSite("腾讯视频", "https://v.qq.com/"));
-        sites.add(new FavoriteSite("芒果 TV", "https://www.mgtv.com/"));
-        sites.add(new FavoriteSite("优酷", "https://www.youku.com/"));
-        sites.add(new FavoriteSite("抖音", "https://www.douyin.com/"));
-        sites.add(new FavoriteSite("YouTube", "https://m.youtube.com/"));
+        sites.add(new FavoriteSite("VidHub", "https://vidhub1.cc/"));
         return sites;
+    }
+
+    /** 判断一组站点是否正好是旧版本的 6 个默认站点（用于一次性迁移到新的默认站点）。 */
+    public static boolean isLegacyDefaultSites(List<FavoriteSite> sites) {
+        if (sites == null || sites.size() != LEGACY_DEFAULT_SITE_URLS.length) return false;
+        Map<String, Boolean> legacy = new LinkedHashMap<>();
+        for (String url : LEGACY_DEFAULT_SITE_URLS) legacy.put(url, Boolean.TRUE);
+        Map<String, Boolean> current = new LinkedHashMap<>();
+        for (FavoriteSite site : sites) {
+            if (site == null) return false;
+            String url = normalizeSiteUrl(site.url);
+            if (url == null || !legacy.containsKey(url)) return false;
+            current.put(url, Boolean.TRUE);
+        }
+        return current.size() == legacy.size();
     }
 
     /** 规范化用户输入的网站地址：补全 https://，只接受 http/https；无效返回 null。 */
@@ -88,15 +110,31 @@ public class UserData {
         return result;
     }
 
-    /** 由媒体地址生成稳定的记录 ID（同一地址重复投屏会更新原记录）。 */
+    /** 规范化视频名称：合并空白、去首尾空格、最多 MAX_TITLE 个字符；为空时使用 fallback。 */
+    public static String normalizeTitle(String raw, String fallback) {
+        String value = raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+        if (value.length() > MAX_TITLE) value = value.substring(0, MAX_TITLE).trim();
+        if (!value.isEmpty()) return value;
+        String alt = fallback == null ? "" : fallback.replaceAll("\\s+", " ").trim();
+        if (alt.length() > MAX_TITLE) alt = alt.substring(0, MAX_TITLE).trim();
+        return alt.isEmpty() ? "未命名视频" : alt;
+    }
+
+    /** 由媒体地址或页面地址生成稳定的记录 ID（同一地址重复投屏 / 观看会更新原记录）。 */
     public static String recordId(String url) {
         String value = url == null ? "" : url;
         return Integer.toHexString(value.hashCode()) + "-" + Integer.toHexString(value.length());
     }
 
+    // ---------------------------------------------------------------------
+    // 投屏记录
+    // ---------------------------------------------------------------------
+
     private static CastRecord copyOf(CastRecord source) {
         CastRecord copy = new CastRecord();
         copy.id = source.id == null ? "" : source.id;
+        copy.title = source.title == null ? "" : source.title;
+        copy.titleEdited = source.titleEdited;
         copy.url = source.url == null ? "" : source.url.trim();
         copy.audioUrl = source.audioUrl == null ? "" : source.audioUrl;
         copy.kind = source.kind == null ? "" : source.kind;
@@ -115,7 +153,7 @@ public class UserData {
         return copy;
     }
 
-    /** 清洗历史列表：丢弃无效记录、按地址去重（保留靠前的）、补全 ID 与域名，最多 MAX_HISTORY 条。 */
+    /** 清洗投屏记录：丢弃无效记录、按地址去重（保留靠前的）、补全 ID / 域名 / 视频名称，最多 MAX_HISTORY 条。 */
     public static List<CastRecord> normalizeHistory(List<CastRecord> input) {
         List<CastRecord> result = new ArrayList<>();
         if (input == null) return result;
@@ -127,13 +165,14 @@ public class UserData {
             if (seen.containsKey(clean.id)) continue;
             seen.put(clean.id, Boolean.TRUE);
             if (clean.domain.isEmpty()) clean.domain = hostOf(clean.url);
+            clean.title = normalizeTitle(clean.title, clean.domain);
             result.add(clean);
             if (result.size() >= MAX_HISTORY) break;
         }
         return result;
     }
 
-    /** 新增一次投屏记录：放在最前面，同一媒体地址的旧记录被替换，最多 MAX_HISTORY 条。 */
+    /** 新增一次投屏记录：放在最前面，同一媒体地址的旧记录被替换（手动修改过的视频名称保留），最多 MAX_HISTORY 条。 */
     public static List<CastRecord> recordCast(List<CastRecord> existing, CastRecord record) {
         List<CastRecord> result = new ArrayList<>();
         if (record == null || record.url == null || record.url.trim().isEmpty()) {
@@ -143,6 +182,14 @@ public class UserData {
         CastRecord clean = copyOf(record);
         clean.id = recordId(clean.url);
         if (clean.domain.isEmpty()) clean.domain = hostOf(clean.url);
+        CastRecord previous = findRecord(existing, clean.id);
+        if (previous != null && previous.titleEdited) {
+            clean.title = previous.title;
+            clean.titleEdited = true;
+        } else {
+            clean.title = normalizeTitle(clean.title, clean.domain);
+            clean.titleEdited = false;
+        }
         result.add(clean);
         if (existing != null) {
             for (CastRecord item : existing) {
@@ -150,6 +197,24 @@ public class UserData {
                 if (item.url.trim().equals(clean.url)) continue;
                 result.add(item);
                 if (result.size() >= MAX_HISTORY) break;
+            }
+        }
+        return result;
+    }
+
+    /** 手动修改投屏记录的视频名称（titleEdited 置为 true，之后同一地址再次投屏不会覆盖）。 */
+    public static List<CastRecord> renameCast(List<CastRecord> history, String id, String title) {
+        List<CastRecord> result = new ArrayList<>();
+        if (history == null) return result;
+        for (CastRecord item : history) {
+            if (item == null) continue;
+            if (id != null && id.equals(item.id)) {
+                CastRecord copy = copyOf(item);
+                copy.title = normalizeTitle(title, item.title);
+                copy.titleEdited = true;
+                result.add(copy);
+            } else {
+                result.add(item);
             }
         }
         return result;
@@ -167,6 +232,124 @@ public class UserData {
         List<CastRecord> result = new ArrayList<>();
         if (history == null) return result;
         for (CastRecord record : history) {
+            if (record == null) continue;
+            if (id != null && id.equals(record.id)) continue;
+            result.add(record);
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------------
+    // 观看记录
+    // ---------------------------------------------------------------------
+
+    private static WatchRecord copyWatchOf(WatchRecord source) {
+        WatchRecord copy = new WatchRecord();
+        copy.id = source.id == null ? "" : source.id;
+        copy.title = source.title == null ? "" : source.title;
+        copy.titleEdited = source.titleEdited;
+        copy.pageUrl = source.pageUrl == null ? "" : source.pageUrl.trim();
+        copy.url = source.url == null ? "" : source.url.trim();
+        copy.kind = source.kind == null ? "" : source.kind;
+        copy.domain = source.domain == null ? "" : source.domain;
+        copy.duration = source.duration;
+        copy.watchedAt = source.watchedAt;
+        return copy;
+    }
+
+    private static String watchKey(WatchRecord record) {
+        String page = record.pageUrl == null ? "" : record.pageUrl.trim();
+        return page.isEmpty() ? (record.url == null ? "" : record.url.trim()) : page;
+    }
+
+    /** 清洗观看记录：丢弃无效记录、按页面地址去重（保留靠前的）、补全 ID / 域名 / 视频名称，最多 MAX_WATCH 条。 */
+    public static List<WatchRecord> normalizeWatchHistory(List<WatchRecord> input) {
+        List<WatchRecord> result = new ArrayList<>();
+        if (input == null) return result;
+        Map<String, Boolean> seen = new LinkedHashMap<>();
+        for (WatchRecord record : input) {
+            if (record == null) continue;
+            String key = watchKey(record);
+            if (key.isEmpty()) continue;
+            WatchRecord clean = copyWatchOf(record);
+            clean.id = recordId(key);
+            if (seen.containsKey(clean.id)) continue;
+            seen.put(clean.id, Boolean.TRUE);
+            if (clean.domain.isEmpty()) clean.domain = hostOf(key);
+            clean.title = normalizeTitle(clean.title, clean.domain);
+            result.add(clean);
+            if (result.size() >= MAX_WATCH) break;
+        }
+        return result;
+    }
+
+    /** 新增一次观看记录：放在最前面，同一页面的旧记录被替换（手动修改过的视频名称保留），最多 MAX_WATCH 条。 */
+    public static List<WatchRecord> recordWatch(List<WatchRecord> existing, WatchRecord record) {
+        List<WatchRecord> result = new ArrayList<>();
+        if (record == null) {
+            if (existing != null) result.addAll(existing);
+            return result;
+        }
+        String key = watchKey(record);
+        if (key.isEmpty()) {
+            if (existing != null) result.addAll(existing);
+            return result;
+        }
+        WatchRecord clean = copyWatchOf(record);
+        clean.id = recordId(key);
+        if (clean.domain.isEmpty()) clean.domain = hostOf(key);
+        WatchRecord previous = findWatch(existing, clean.id);
+        if (previous != null && previous.titleEdited) {
+            clean.title = previous.title;
+            clean.titleEdited = true;
+        } else {
+            clean.title = normalizeTitle(clean.title, clean.domain);
+            clean.titleEdited = false;
+        }
+        result.add(clean);
+        if (existing != null) {
+            for (WatchRecord item : existing) {
+                if (item == null) continue;
+                String itemKey = watchKey(item);
+                if (itemKey.isEmpty()) continue;
+                if (recordId(itemKey).equals(clean.id)) continue;
+                result.add(item);
+                if (result.size() >= MAX_WATCH) break;
+            }
+        }
+        return result;
+    }
+
+    /** 手动修改观看记录的视频名称（titleEdited 置为 true，之后同一页面再次观看不会覆盖）。 */
+    public static List<WatchRecord> renameWatch(List<WatchRecord> history, String id, String title) {
+        List<WatchRecord> result = new ArrayList<>();
+        if (history == null) return result;
+        for (WatchRecord item : history) {
+            if (item == null) continue;
+            if (id != null && id.equals(item.id)) {
+                WatchRecord copy = copyWatchOf(item);
+                copy.title = normalizeTitle(title, item.title);
+                copy.titleEdited = true;
+                result.add(copy);
+            } else {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
+    public static WatchRecord findWatch(List<WatchRecord> history, String id) {
+        if (history == null || id == null || id.isEmpty()) return null;
+        for (WatchRecord record : history) {
+            if (record != null && id.equals(record.id)) return record;
+        }
+        return null;
+    }
+
+    public static List<WatchRecord> removeWatch(List<WatchRecord> history, String id) {
+        List<WatchRecord> result = new ArrayList<>();
+        if (history == null) return result;
+        for (WatchRecord record : history) {
             if (record == null) continue;
             if (id != null && id.equals(record.id)) continue;
             result.add(record);

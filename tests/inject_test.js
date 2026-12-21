@@ -41,15 +41,19 @@ function createSandbox(bridgeName) {
   sandbox[bridgeName] = { post: (json) => messages.push(JSON.parse(json)) };
   sandbox.history = { pushState: function () {}, replaceState: function () {} };
   sandbox.addEventListener = () => {};
-  const videoEl = { currentSrc: 'https://cdn.test/movie.mp4', src: '', tagName: 'VIDEO' };
+  const videoEl = { currentSrc: 'https://cdn.test/movie.mp4', src: '', tagName: 'VIDEO', duration: 125 };
+  const docListeners = {};
   sandbox.document = {
     readyState: 'complete',
+    title: '测试视频 第 1 集',
     scripts: [],
-    addEventListener: () => {},
+    addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
     querySelectorAll: (selector) => selector === 'video' ? [videoEl] : [],
+    querySelector: () => null,
     createElement: () => ({ addEventListener: () => {}, dataset: {}, remove: () => {} }),
     documentElement: { append: () => {} }
   };
+  sandbox.emitDocument = (type, event) => { (docListeners[type] || []).slice().forEach((fn) => fn(event)); };
   sandbox.performance = {
     getEntriesByType: () => [
       { name: 'https://cdn.test/v.m3u8?token=1' },
@@ -89,6 +93,17 @@ async function run() {
   ok('video currentSrc discovered', urls.includes('https://cdn.test/movie.mp4'));
   ok('image ignored', !urls.some((u) => u.includes('image.jpg')));
   ok('youtube playback discovered', urls.some((u) => u.includes('googlevideo.com/videoplayback')));
+
+  // 页面标题（用于观看记录的视频名称）
+  const titleMsg = a.messages.find((m) => m.type === 'PAGE_TITLE');
+  ok('page title reported', !!titleMsg && titleMsg.title === '测试视频 第 1 集' && titleMsg.pageUrl === 'https://example.com/watch/1', JSON.stringify(titleMsg));
+
+  // 视频开始播放（playing 事件）上报 VIDEO_PLAYING
+  a.sandbox.emitDocument('playing', { target: { currentSrc: 'https://cdn.test/movie.mp4', src: '', tagName: 'VIDEO', duration: 125 } });
+  const playMsg = a.messages.find((m) => m.type === 'VIDEO_PLAYING');
+  ok('video playing reported', !!playMsg && playMsg.title === '测试视频 第 1 集'
+    && playMsg.pageUrl === 'https://example.com/watch/1' && playMsg.url === 'https://cdn.test/movie.mp4'
+    && playMsg.duration === 125, JSON.stringify(playMsg));
 
   // 重复注入应被守卫拦截
   const before = a.messages.length;
